@@ -204,31 +204,38 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
     });
     return run;
   };
+  // The issues endpoint serves a PR too; `pull_request` marks it.
   const pull = (labels, body = '') =>
-    JSON.stringify({ number: 12, state: 'open', labels: labels.map(name => ({ name })), body, head: {}, base: {} });
+    JSON.stringify({ number: 12, state: 'open', labels: labels.map(name => ({ name })), body, pull_request: {} });
 
   it('takes the most urgent P from the PR and from the issues its body closes, in any repo', async () => {
     const run = fake([
-      [/^repos\/o\/r\/pulls\/12$/, pull([], 'Closes #3\nFixes o/loom#9')],
+      [/^repos\/o\/r\/issues\/12$/, pull([], 'Closes #3\nFixes o/loom#9')],
       [/^repos\/o\/r\/issues\/3$/, JSON.stringify({ labels: [{ name: '🟡 P2' }] })],
       [/^repos\/o\/loom\/issues\/9$/, JSON.stringify({ labels: [{ name: '🔴 P1' }] })],
     ]);
     await expect(inheritedPriority('o/r', 12, run)).resolves.toBe('P1');
   });
 
-  it('reads an issue number as an issue when it is not a PR', async () => {
-    const run = fake([
-      [/pulls\/40$/, new Error('HTTP 404: Not Found')],
-      [/issues\/40$/, JSON.stringify({ labels: [{ name: '🚨 P0' }] })],
-    ]);
+  it('reads an issue number as an issue, in one call', async () => {
+    const run = fake([[/issues\/40$/, JSON.stringify({ number: 40, labels: [{ name: '🚨 P0' }], body: 'Closes #1' })]]);
     await expect(inheritedPriority('o/r', 40, run)).resolves.toBe('P0');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('a closed issue that cannot be read keeps the PR\'s own priority', async () => {
+    const run = fake([
+      [/^repos\/o\/r\/issues\/12$/, pull(['🔴 P1'], 'Closes #3')],
+      [/^repos\/o\/r\/issues\/3$/, new Error('HTTP 404')],
+    ]);
+    await expect(inheritedPriority('o/r', 12, run)).resolves.toBe('P1');
   });
 
   it.each([['#12'], ['https://github.com/o/r/pull/12'], [12]])(
     'reads --verifies %s as PR 12, not as a branch name',
     async verifies => {
       const run = fake([
-        [/^repos\/o\/r\/pulls\/12$/, pull(['🔴 P1'])],
+        [/^repos\/o\/r\/issues\/12$/, pull(['🔴 P1'])],
       ]);
       await expect(inheritedPriority('o/r', verifies, run)).resolves.toBe('P1');
     }

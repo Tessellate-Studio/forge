@@ -166,26 +166,25 @@ async function inheritedPriority(repo, given, run = gh) {
     return DEFAULT_PRIORITY;
   }
   const verifies = number[1];
-  const labelsOfIssue = async (where, n) =>
-    (JSON.parse(await run(['api', `repos/${where}/issues/${n}`])).labels || []).map(
-      l => l.name
-    );
+  const names = item => item.labels.map(l => l.name);
   try {
-    const pr = await rest.prView(run, repo, verifies);
-    const lists = [pr.labels.map(l => l.name)];
+    // One read: the issues endpoint serves a PR too, and says which it is.
+    const item = await rest.getIssue(run, repo, verifies);
+    if (!item.isPr) {
+      return priorityFrom([names(item)]);
+    }
     // A PR can close an issue in ANOTHER repo (alate PR → loom issue). REST
     // has no closing references, so they are read off the body's keywords.
-    for (const ref of rest.closingIssueRefs(pr.body, repo)) {
-      lists.push(await labelsOfIssue(ref.repo, ref.number));
-    }
-    return priorityFrom(lists);
+    const closed = await Promise.all(
+      rest
+        .closingIssueRefs(item.body, repo)
+        // One closed issue that cannot be read costs its labels, not the PR's.
+        .map(ref => rest.getIssue(run, ref.repo, ref.number).catch(() => ({ labels: [] })))
+    );
+    return priorityFrom([names(item), ...closed.map(names)]);
   } catch {
-    // Not a PR (an issue number) — or gh failed. Try it as an issue.
-    try {
-      return priorityFrom([await labelsOfIssue(repo, verifies)]);
-    } catch {
-      return DEFAULT_PRIORITY;
-    }
+    // Best effort: a lookup that fails files at the default priority.
+    return DEFAULT_PRIORITY;
   }
 }
 

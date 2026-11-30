@@ -8,14 +8,13 @@
 
 const rest = require('../../github-rest/lib/rest');
 
-const reason = error => String(error.stderr || error.message).trim();
 
 /** The PR's checks as `{name, bucket}` rows, or why they could not be read. */
 async function readCi(gh, repo, pr) {
   try {
     return { ok: true, checks: await rest.prChecks(rest.throwing(gh), repo, pr) };
   } catch (error) {
-    return { ok: false, detail: reason(error) };
+    return { ok: false, detail: rest.errorText(error) };
   }
 }
 
@@ -34,7 +33,7 @@ async function mergePr(gh, repo, pr) {
     await rest.prMerge(rest.throwing(gh), repo, pr);
     return { ok: true, detail: '' };
   } catch (error) {
-    return { ok: false, detail: reason(error) };
+    return { ok: false, detail: rest.errorText(error) };
   }
 }
 

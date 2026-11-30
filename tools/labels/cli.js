@@ -11,6 +11,7 @@
 const { execFileSync } = require('child_process');
 const { displayName, resolveLabel } = require('./lib/labels');
 const { listLabels } = require('../github-rest/lib/rest');
+const { slug } = require('../backlog-migrate/lib/github');
 
 function main(
   argv,
@@ -29,16 +30,16 @@ function main(
     out(displayName(key));
     return 0;
   }
-  const slug = repo.includes('/') ? repo : `Tessellate-Studio/${repo}`;
+  const repoSlug = slug(repo);
   // REST, not `gh label list`: that goes through GraphQL, which a cloud
   // session refuses (forge#218).
   const live = listLabels(
     args => run('gh', args, { encoding: 'utf8', maxBuffer: 1 << 26 }),
-    slug
+    repoSlug
   );
   const name = resolveLabel(key, live);
   if (!name) {
-    err(`${slug} has no label for "${key}"`);
+    err(`${repoSlug} has no label for "${key}"`);
     return 1;
   }
   out(name);

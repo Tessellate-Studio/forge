@@ -76,7 +76,6 @@ function gh(args) {
   });
 }
 
-
 /**
  * One `gh api` list read: the names, [] when GitHub says 404 (nothing there),
  * or null when the read failed any other way — repoHasCi treats null as CI.

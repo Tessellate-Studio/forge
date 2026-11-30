@@ -38,6 +38,7 @@ const {
   prNumberFor,
   REASON,
 } = require('./lib/merge-gate.js');
+const { repoFromRemote } = require('../tools/github-rest/lib/rest.js');
 const { withDeadline } = require('./lib/session-start.js');
 
 // The hint below tells a human to create a label; it reads the name, colour
@@ -108,15 +109,13 @@ const originSlug = async cwd => {
       ['-C', cwd || '.', 'remote', 'get-url', 'origin'],
       { encoding: 'utf8', timeout: 3_000 }
     );
-    const match = stdout
-      .trim()
-      .match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/);
-    return match ? match[1] : null;
+    // The shared parser: it also reads an SSH host alias and a local git
+    // proxy origin, where a github.com-only match returned null.
+    return repoFromRemote(stdout);
   } catch {
     return null;
   }
 };
-
 
 /**
  * Does an open device test still verify the PR this command merges?

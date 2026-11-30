@@ -76,10 +76,12 @@ run, so alate#2147 was merged with a raw REST call.)* `gh auth status` fails
 in the cloud too: its token is a placeholder the proxy swaps on the wire, so
 readiness is a real call, `gh api rate_limit` (forge#202).
 
-- **Code** (hooks, tools, skill scripts, standards-cli): every GitHub call is
-  an operation in `tools/github-rest/lib/rest.js`, run through the caller's
-  own `gh` runner. `tools/github-rest/__tests__/porcelain-guard.test.js`
-  fails CI on a porcelain call anywhere in that code.
+- **Code** (hooks, tools, skill scripts, standards-cli): no porcelain.
+  `tools/github-rest/__tests__/porcelain-guard.test.js` fails CI on a
+  porcelain call anywhere in that code. A new GitHub call goes in
+  `tools/github-rest/lib/rest.js`, run through the caller's own `gh` runner;
+  older raw `gh api` calls (work-claim, safe-merge's ledger, checks-gate's CI
+  probe) are REST already and move there when next touched.
 - **Commands an agent types in a cloud session** use the REST form:
 
 | Porcelain (GraphQL) | REST (works everywhere) |

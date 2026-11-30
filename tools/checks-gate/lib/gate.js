@@ -231,7 +231,7 @@ async function readChecks(gh, repo, pr) {
     const rows = await rest.prChecks(rest.throwing(gh), repo, pr);
     return { stdout: rows.length ? JSON.stringify(rows) : '', stderr: '' };
   } catch (error) {
-    return { stdout: '', stderr: String(error.stderr || error.message) };
+    return { stdout: '', stderr: rest.errorText(error) };
   }
 }
 

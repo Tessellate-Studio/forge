@@ -279,12 +279,20 @@ describe('issues', () => {
     html_url: 'https://github.com/o/r/issues/3',
   };
 
-  it('lists issues over every page and drops pull requests', () => {
-    const run = fakeRun([[/^repos\/o\/r\/issues\?/, lines([issue, { ...issue, number: 4, pull_request: {} }])]]);
+  it('lists issues over every page; the jq drops pull requests and unused fields', () => {
+    const run = fakeRun([[/^repos\/o\/r\/issues\?/, lines([issue])]]);
     expect(rest.listIssues(run, 'o/r', { state: 'open' })).toEqual([
       { number: 3, title: 'T', body: 'B', state: 'OPEN', labels: [{ name: 'bug' }], url: issue.html_url },
     ]);
-    expect(run.calls[0].args.join(' ')).toMatch(/issues\?state=open&per_page=100/);
+    const args = run.calls[0].args;
+    expect(args.join(' ')).toMatch(/issues\?state=open&per_page=100/);
+    expect(args[args.indexOf('--jq') + 1]).toMatch(/select\(\.pull_request \| not\)/);
+  });
+
+  it('getIssue reads an issue or a PR in one call and says which', () => {
+    const run = fakeRun([[/issues\/3$/, JSON.stringify({ ...issue, pull_request: { url: 'x' } })]]);
+    expect(rest.getIssue(run, 'o/r', 3)).toMatchObject({ number: 3, body: 'B', isPr: true });
+    expect(run.calls).toHaveLength(1);
   });
 
   it('filters by label when asked', () => {
@@ -405,5 +413,55 @@ describe('throwing, for a runner that returns {stdout, stderr, code|ok} and neve
     const inner = jest.fn(async () => ({ stdout: '', code: 0 }));
     await rest.throwing(inner)(['api'], 'payload');
     expect(inner).toHaveBeenCalledWith(['api'], 'payload');
+  });
+});
+
+
+describe('small helpers', () => {
+  it.each([
+    ['https://github.com/o/r.git', 'o/r'],
+    ['git@github.com:o/r.git', 'o/r'],
+    ['git@github-work:o/r.git', 'o/r'],
+    ['http://proxy@127.0.0.1:8080/git/o/r', 'o/r'],
+    ['https://github.com/o/r/', 'o/r'],
+    ['not a url', null],
+    ['', null],
+  ])('repoFromRemote(%j) is %j', (url, slug) => {
+    expect(rest.repoFromRemote(url)).toBe(slug);
+  });
+
+  it('errorText prefers gh\'s stderr', () => {
+    expect(rest.errorText(Object.assign(new Error('x'), { stderr: ' HTTP 404 \n' }))).toBe('HTTP 404');
+    expect(rest.errorText(new Error('boom'))).toBe('boom');
+    expect(rest.errorText(null)).toBe('');
+  });
+
+  it('prChecks starts both reads before awaiting either (they overlap)', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const run = async args => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise(r => setTimeout(r, 5));
+      inFlight -= 1;
+      return args.some(a => /check-runs/.test(a)) ? '' : '{"statuses":[]}';
+    };
+    await rest.prChecks(run, 'o/r', 1);
+    expect(most).toBe(2);
+  });
+});
+
+describe('two reads that both fail', () => {
+  it('reject once, with no unhandled rejection left behind', async () => {
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    const run = async () => {
+      throw new Error('HTTP 502');
+    };
+    await expect(rest.prChecks(run, 'o/r', 1)).rejects.toThrow('HTTP 502');
+    await expect(rest.viewIssue(run, 'o/r', 1)).rejects.toThrow('HTTP 502');
+    await new Promise(r => setImmediate(r));
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 });

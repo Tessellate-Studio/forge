@@ -17,9 +17,20 @@
 
 'use strict';
 
+const isPromise = value => !!value && typeof value.then === 'function';
+
 /** Apply `fn` to a value or to a promise of one: works with sync and async runners. */
-const then = (value, fn) =>
-  value && typeof value.then === 'function' ? value.then(fn) : fn(value);
+const then = (value, fn) => (isPromise(value) ? value.then(fn) : fn(value));
+
+/**
+ * Apply `fn` to two reads started together. With an async runner they
+ * overlap, and Promise.all handles both rejections (a second read left
+ * unawaited after the first failed would be an unhandled rejection).
+ */
+const both = (a, b, fn) =>
+  isPromise(a) || isPromise(b)
+    ? Promise.all([a, b]).then(([x, y]) => fn(x, y))
+    : fn(a, b);
 
 const enc = encodeURIComponent;
 
@@ -151,27 +162,27 @@ function newestByName(runs) {
  */
 function prChecks(run, repo, pr) {
   const ref = `repos/${repo}/commits/refs/pull/${pr}/head`;
-  return then(
-    run([
-      'api',
-      '--paginate',
-      `${ref}/check-runs?per_page=100`,
-      '--jq',
-      '.check_runs[] | {id, name, status, conclusion, started_at}',
-    ]),
-    runsOut =>
-      then(run(['api', `${ref}/status`]), statusOut => {
-        const runs = newestByName(jsonLines(runsOut)).map(r => ({
-          name: r.name,
-          bucket: runBucket(r),
-        }));
-        const statuses = ((parse(statusOut) || {}).statuses || []).map(s => ({
-          name: s.context,
-          bucket: STATUS_BUCKET[s.state] || 'pending',
-        }));
-        return [...runs, ...statuses];
-      })
-  );
+  // Both reads start before either is awaited: with an async runner they
+  // overlap, which matters to checks-gate's polling loop.
+  const runsRead = run([
+    'api',
+    '--paginate',
+    `${ref}/check-runs?per_page=100`,
+    '--jq',
+    '.check_runs[] | {id, name, status, conclusion, started_at}',
+  ]);
+  const statusRead = run(['api', `${ref}/status`]);
+  return both(runsRead, statusRead, (runsOut, statusOut) => {
+    const runs = newestByName(jsonLines(runsOut)).map(r => ({
+      name: r.name,
+      bucket: runBucket(r),
+    }));
+    const statuses = ((parse(statusOut) || {}).statuses || []).map(s => ({
+      name: s.context,
+      bucket: STATUS_BUCKET[s.state] || 'pending',
+    }));
+    return [...runs, ...statuses];
+  });
 }
 
 /** Merge through the REST endpoint. `sha` refuses the merge if the head moved. */
@@ -289,9 +300,11 @@ function listIssues(run, repo, { state = 'all', labels = [] } = {}) {
       '--paginate',
       `repos/${repo}/issues?state=${state}&per_page=100${label}`,
       '--jq',
-      '.[]',
+      // Only the fields the shape keeps, and no pull requests (the endpoint
+      // serves both): `wi new` reads every open issue to dedupe.
+      '.[] | select(.pull_request | not) | {number, title, body, state, labels, html_url}',
     ]),
-    out => jsonLines(out).filter(i => !i.pull_request).map(issueShape)
+    out => jsonLines(out).map(issueShape)
   );
 }
 
@@ -315,27 +328,36 @@ function listPrs(run, repo, { state = 'open' } = {}) {
   );
 }
 
+/**
+ * One issue or PR, without comments: the issues endpoint serves both, and
+ * `isPr` says which. One read where a PR read and an issue read used to be
+ * tried in turn.
+ */
+function getIssue(run, repo, n) {
+  return then(run(['api', `repos/${repo}/issues/${n}`]), out => {
+    const i = parse(out);
+    return { ...issueShape(i), isPr: !!i.pull_request };
+  });
+}
+
 /** One issue with its comments, as `gh issue view --json …,comments`. */
 function viewIssue(run, repo, n) {
-  return then(run(['api', `repos/${repo}/issues/${n}`]), issueOut =>
-    then(
-      run([
-        'api',
-        '--paginate',
-        `repos/${repo}/issues/${n}/comments?per_page=100`,
-        '--jq',
-        '.[] | {body, user, created_at}',
-      ]),
-      commentsOut => ({
-        ...issueShape(parse(issueOut)),
-        comments: jsonLines(commentsOut).map(c => ({
-          body: c.body,
-          author: { login: c.user && c.user.login },
-          createdAt: c.created_at,
-        })),
-      })
-    )
-  );
+  const issueRead = run(['api', `repos/${repo}/issues/${n}`]);
+  const commentsRead = run([
+    'api',
+    '--paginate',
+    `repos/${repo}/issues/${n}/comments?per_page=100`,
+    '--jq',
+    '.[] | {body, user, created_at}',
+  ]);
+  return both(issueRead, commentsRead, (issueOut, commentsOut) => ({
+    ...issueShape(parse(issueOut)),
+    comments: jsonLines(commentsOut).map(c => ({
+      body: c.body,
+      author: { login: c.user && c.user.login },
+      createdAt: c.created_at,
+    })),
+  }));
 }
 
 /**
@@ -417,48 +439,43 @@ function closeIssue(run, repo, n, { reason = 'not planned', comment } = {}) {
 }
 
 /**
- * Wrap a runner that cannot pass stdin (tools/work-claim's `gh`): a call
- * with a payload gets it in a temp file, named in place of `--input -`, and
- * the file is removed whether the call succeeds or fails. A call with no
- * payload passes straight through.
+ * Wrap an async runner that cannot pass stdin (work-claim's `gh`, used by
+ * `dtq enqueue`): a call with a payload gets it in a temp file, named in place
+ * of `--input -`, and the file is removed whether the call succeeds or fails.
+ * A call with no payload passes straight through.
  */
 function inputViaFile(run) {
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
-  return (args, input) => {
+  return async (args, input) => {
     if (input === undefined) {
       return run(args);
     }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-gh-'));
     const file = path.join(dir, 'payload.json');
     fs.writeFileSync(file, input);
-    const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
-    const swapped = args.map((a, i) =>
-      a === '-' && args[i - 1] === '--input' ? file : a
-    );
-    let out;
     try {
-      out = run(swapped);
-    } catch (error) {
-      cleanup();
-      throw error;
-    }
-    if (out && typeof out.then === 'function') {
-      return out.then(
-        value => {
-          cleanup();
-          return value;
-        },
-        error => {
-          cleanup();
-          throw error;
-        }
+      return await run(
+        args.map((a, i) => (a === '-' && args[i - 1] === '--input' ? file : a))
       );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-    cleanup();
-    return out;
   };
+}
+
+/** gh's own error text off a failed call: stderr when there is one. */
+const errorText = error => String((error && (error.stderr || error.message)) || '').trim();
+
+/**
+ * owner/name from a git remote URL: the last two path segments, so
+ * github.com, an SSH host alias (git@github-work:o/r.git) and a local git
+ * proxy (…/git/o/r) all read. Null when the URL has no two segments.
+ */
+function repoFromRemote(url) {
+  const m = String(url || '').trim().match(/[:/]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/);
+  return m ? m[1] : null;
 }
 
 /**
@@ -482,6 +499,9 @@ function throwing(run) {
 module.exports = {
   inputViaFile,
   throwing,
+  errorText,
+  repoFromRemote,
+  getIssue,
   prView,
   prFiles,
   prChecks,
@@ -499,5 +519,4 @@ module.exports = {
   addLabels,
   removeLabels,
   closeIssue,
-  then,
 };

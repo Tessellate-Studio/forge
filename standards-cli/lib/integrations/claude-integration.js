@@ -1,7 +1,10 @@
 const fs = require('fs-extra');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { commentIssue } = require('../../../tools/github-rest/lib/rest');
+const {
+  commentIssue,
+  repoFromRemote,
+} = require('../../../tools/github-rest/lib/rest');
 
 class ClaudeIntegration {
   constructor(config = {}) {
@@ -21,13 +24,11 @@ class ClaudeIntegration {
         encoding: 'utf8',
       })
     ).trim();
-    // The last two path segments: github.com, an SSH host alias
-    // (git@github-work:o/r.git) and a local git proxy (…/git/o/r) all end so.
-    const m = url.match(/[:/]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/);
-    if (!m) {
+    const slug = repoFromRemote(url);
+    if (!slug) {
       throw new Error(`origin is not a GitHub repo: ${url}`);
     }
-    return m[1];
+    return slug;
   }
 
   /**
