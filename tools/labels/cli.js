@@ -10,6 +10,7 @@
 
 const { execFileSync } = require('child_process');
 const { displayName, resolveLabel } = require('./lib/labels');
+const { listLabels } = require('../github-rest/lib/rest');
 
 function main(
   argv,
@@ -29,10 +30,11 @@ function main(
     return 0;
   }
   const slug = repo.includes('/') ? repo : `Tessellate-Studio/${repo}`;
-  const live = JSON.parse(
-    run('gh', ['label', 'list', '-R', slug, '-L', '500', '--json', 'name'], {
-      encoding: 'utf8',
-    })
+  // REST, not `gh label list`: that goes through GraphQL, which a cloud
+  // session refuses (forge#218).
+  const live = listLabels(
+    args => run('gh', args, { encoding: 'utf8', maxBuffer: 1 << 26 }),
+    slug
   );
   const name = resolveLabel(key, live);
   if (!name) {

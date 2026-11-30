@@ -32,6 +32,7 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const { readCi, readFiles, mergePr } = require('./lib/github');
 const {
   routeFix,
   summariseChecks,
@@ -124,29 +125,14 @@ const gh = (args, input) => run('gh', args, input);
 
 /** CI. Fetch only — the bucket-to-status rules live in summariseChecks, where they are tested. */
 async function observeCi(repo, pr) {
-  const result = await gh([
-    'pr',
-    'checks',
-    String(pr),
-    '-R',
-    repo,
-    '--json',
-    'name,bucket',
-  ]);
-  if (!result.ok && !result.stdout) {
-    const detail = result.stderr || 'gh pr checks failed';
+  const read = await readCi(gh, repo, pr);
+  if (!read.ok) {
     return {
       status: 'unknown',
-      detail: `gh-unavailable: ${detail}`.slice(0, 200),
+      detail: `gh-unavailable: ${read.detail}`.slice(0, 200),
     };
   }
-  let checks;
-  try {
-    checks = JSON.parse(result.stdout);
-  } catch (error) {
-    return { status: 'unknown', detail: 'could not parse gh pr checks output' };
-  }
-  return summariseChecks(checks);
+  return summariseChecks(read.checks);
 }
 
 /**
@@ -191,22 +177,8 @@ async function observeCooldown(repo, paths) {
 
 /** Diff facts. Line counts are production-only, so a big test file never fails the shape check. */
 async function observeDiff(repo, pr) {
-  const result = await gh([
-    'pr',
-    'view',
-    String(pr),
-    '-R',
-    repo,
-    '--json',
-    'files',
-  ]);
-  if (!result.ok) {
-    return null;
-  }
-  let files;
-  try {
-    files = JSON.parse(result.stdout).files || [];
-  } catch (error) {
+  const files = await readFiles(gh, repo, pr);
+  if (!files) {
     return null;
   }
   const classified = classifyFiles(files.map(file => file.path));
@@ -358,16 +330,9 @@ function usageError(message) {
  * the two must not be reported the same way.
  */
 async function mergeAndRecord(options) {
-  const merge = await gh([
-    'pr',
-    'merge',
-    String(options.pr),
-    '-R',
-    options.repo,
-    '--squash',
-  ]);
+  const merge = await mergePr(gh, options.repo, options.pr);
   if (!merge.ok) {
-    process.stderr.write(`\nmerge failed: ${merge.stderr}\n`);
+    process.stderr.write(`\nmerge failed: ${merge.detail}\n`);
     return EXIT.REFUSED;
   }
   process.stdout.write(`\nMerged ${options.repo}#${options.pr}.\n`);

@@ -182,3 +182,67 @@ describe('the duplicate search reads open tests through the shared fetch', () =>
     ).rejects.toThrow();
   });
 });
+
+// forge#218: `gh pr view` and `gh label list` go through GraphQL, which a
+// cloud session refuses, so enqueue died there and alate#2148 was filed by
+// hand. Every read and write is now `gh api` on a REST path.
+describe('enqueue talks to GitHub through REST only (forge#218)', () => {
+  const { inheritedPriority, enqueue } = require('../scripts/enqueue');
+
+  /** Answers by REST path; records every call. */
+  const fake = routes => {
+    const run = jest.fn(async args => {
+      expect(args[0]).toBe('api');
+      const path = args.find(a => /^repos\//.test(a));
+      for (const [re, answer] of routes) {
+        if (re.test(path)) {
+          if (answer instanceof Error) throw answer;
+          return answer;
+        }
+      }
+      throw new Error(`unexpected gh ${args.join(' ')}`);
+    });
+    return run;
+  };
+  const pull = (labels, body = '') =>
+    JSON.stringify({ number: 12, state: 'open', labels: labels.map(name => ({ name })), body, head: {}, base: {} });
+
+  it('takes the most urgent P from the PR and from the issues its body closes, in any repo', async () => {
+    const run = fake([
+      [/^repos\/o\/r\/pulls\/12$/, pull([], 'Closes #3\nFixes o/loom#9')],
+      [/^repos\/o\/r\/issues\/3$/, JSON.stringify({ labels: [{ name: '🟡 P2' }] })],
+      [/^repos\/o\/loom\/issues\/9$/, JSON.stringify({ labels: [{ name: '🔴 P1' }] })],
+    ]);
+    await expect(inheritedPriority('o/r', 12, run)).resolves.toBe('P1');
+  });
+
+  it('reads an issue number as an issue when it is not a PR', async () => {
+    const run = fake([
+      [/pulls\/40$/, new Error('HTTP 404: Not Found')],
+      [/issues\/40$/, JSON.stringify({ labels: [{ name: '🚨 P0' }] })],
+    ]);
+    await expect(inheritedPriority('o/r', 40, run)).resolves.toBe('P0');
+  });
+
+  it('files at the default priority when nothing can be read', async () => {
+    const run = fake([[/./, new Error('HTTP 502')]]);
+    await expect(inheritedPriority('o/r', 40, run)).resolves.toBe('P2');
+  });
+
+  it('creates the test with the repo\'s live label names, read by REST', async () => {
+    const run = fake([
+      [/issues\?/, '[]'],
+      [/labels\?per_page=100$/, ['device-test', 'needs-human', '🟡 P2'].map(name => JSON.stringify({ name, color: 'fff', description: '' })).join('\n')],
+      [/^repos\/o\/r\/issues$/, JSON.stringify({ number: 77, html_url: 'u' })],
+    ]);
+    const result = await enqueue({
+      repo: 'o/r',
+      intent: 'x',
+      fields: { verifies: '', priority: 'P2', steps: ['s'], expect: ['e'] },
+      run,
+    });
+    expect(result).toEqual({ action: 'create', number: 77 });
+    const create = run.mock.calls.find(([args]) => args.includes('repos/o/r/issues'));
+    expect(create[0]).not.toContain('label');
+  });
+});

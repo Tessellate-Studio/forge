@@ -27,11 +27,26 @@ describe('gh wrapper', () => {
     expect(versionAtLeast([3, 0, 0])).toBe(true);
   });
 
-  test('createIssue sends labels in the create call and the body on stdin', () => {
-    const { calls, run } = recorder({
-      'issue create': () =>
-        'https://github.com/Tessellate-Studio/loom/issues/42\n',
-    });
+  // forge#218: `gh issue …` and `gh label …` go through GraphQL, which a
+  // cloud session refuses. Every call is `gh api` on a REST path now.
+  const restRecorder = answers => {
+    const calls = [];
+    const run = (args, input) => {
+      calls.push({ args, input });
+      expect(args[0]).toBe('api');
+      const path = args.find(a => /^repos\//.test(a));
+      for (const [re, out] of answers) {
+        if (re.test(path)) return typeof out === 'function' ? out(args, input) : out;
+      }
+      return '{}';
+    };
+    return { calls, run };
+  };
+
+  test('createIssue sends labels in the create call and the body as JSON on stdin', () => {
+    const { calls, run } = restRecorder([
+      [/issues$/, JSON.stringify({ number: 42, id: 1, html_url: 'https://github.com/Tessellate-Studio/loom/issues/42' })],
+    ]);
     const gh = makeGithub({ run });
     const out = gh.createIssue('loom', {
       title: 'T',
@@ -42,51 +57,25 @@ describe('gh wrapper', () => {
       number: 42,
       url: 'https://github.com/Tessellate-Studio/loom/issues/42',
     });
-    expect(calls[0].args).toEqual([
-      'issue',
-      'create',
-      '-R',
-      'Tessellate-Studio/loom',
-      '--title',
-      'T',
-      '--body-file',
-      '-',
-      '--label',
-      'P2,feature',
-    ]);
-    expect(calls[0].input).toBe('B');
+    expect(calls[0].args).toEqual(['api', '-X', 'POST', 'repos/Tessellate-Studio/loom/issues', '--input', '-']);
+    expect(JSON.parse(calls[0].input)).toEqual({ title: 'T', body: 'B', labels: ['P2', 'feature'] });
   });
 
-  test('list calls always pass -L and refuse a truncated page', () => {
-    const { calls, run } = recorder({
-      'issue list': () => JSON.stringify([{ number: 1 }]),
-    });
-    makeGithub({ run }).listIssues('alate');
-    expect(calls[0].args).toEqual(
-      expect.arrayContaining(['-L', '3000', '--state', 'all'])
-    );
-    const full = recorder({
-      'issue list': () => JSON.stringify(new Array(5).fill({})),
-    });
-    expect(() =>
-      makeGithub({ run: full.run }).listIssues('alate', { limit: 5 })
-    ).toThrow(/partial list/);
+  test('list calls read every page, so there is no truncated list to dedupe on', () => {
+    const { calls, run } = restRecorder([[/issues\?/, '{"number":1,"title":"a","state":"open","labels":[]}']]);
+    expect(makeGithub({ run }).listIssues('alate')).toEqual([
+      { number: 1, title: 'a', body: '', state: 'OPEN', labels: [], url: undefined },
+    ]);
+    expect(calls[0].args).toEqual(expect.arrayContaining(['--paginate', 'repos/Tessellate-Studio/alate/issues?state=all&per_page=100']));
   });
 
   test('close uses not-planned and there is no delete method at all', () => {
-    const { calls, run } = recorder();
+    const { calls, run } = restRecorder([]);
     const gh = makeGithub({ run });
     gh.closeIssue('loom', 7, { comment: 'why' });
-    expect(calls[0].args).toEqual([
-      'issue',
-      'close',
-      '7',
-      '-R',
-      'Tessellate-Studio/loom',
-      '--reason',
-      'not planned',
-      '--comment',
-      'why',
+    expect(calls.map(c => c.args)).toEqual([
+      ['api', '-X', 'POST', 'repos/Tessellate-Studio/loom/issues/7/comments', '--input', '-'],
+      ['api', '-X', 'PATCH', 'repos/Tessellate-Studio/loom/issues/7', '-f', 'state=closed', '-f', 'state_reason=not_planned'],
     ]);
     expect(Object.keys(gh).filter(k => /delete/i.test(k))).toEqual([]);
   });

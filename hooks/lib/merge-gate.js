@@ -26,6 +26,8 @@
 
 'use strict';
 
+const { prView } = require('../../tools/github-rest/lib/rest.js');
+
 /** Verdict reasons, exported so the tests bind to constants rather than prose. */
 const REASON = {
   NOT_A_MERGE: 'not-a-merge',
@@ -401,4 +403,40 @@ function mergeTarget(command) {
   };
 }
 
-module.exports = { classifyMergeCommand, looksLikeMerge, mergeTarget, REASON };
+/**
+ * The PR number a merge's selector names: a number, a PR URL, a branch name,
+ * or (no selector) the current branch. Read by REST: `gh pr view` goes through
+ * GraphQL, which a cloud session refuses (forge#218). Null when it cannot
+ * tell; the caller reads null as unknown, never as clear.
+ *
+ * @param {string|null} selector
+ * @param {string} repo owner/name
+ * @param {{run: Function, currentBranch: () => Promise<string|null>}} deps
+ */
+async function prNumberFor(selector, repo, { run, currentBranch }) {
+  try {
+    const target = selector || (await currentBranch());
+    if (!target) {
+      return null;
+    }
+    const url = String(target).match(/\/pull\/(\d+)/);
+    if (url) {
+      return url[1];
+    }
+    if (/^\d+$/.test(String(target))) {
+      return String(target);
+    }
+    const pr = await prView(run, repo, target);
+    return pr ? String(pr.number) : null;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = {
+  classifyMergeCommand,
+  looksLikeMerge,
+  mergeTarget,
+  prNumberFor,
+  REASON,
+};
