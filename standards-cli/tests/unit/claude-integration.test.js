@@ -45,6 +45,16 @@ describe('ClaudeIntegration comments by REST, with no shell (forge#218)', () => 
     expect(run.calls.find(c => c.cmd === 'gh').args[3]).toBe('repos/o/r/issues/3/comments');
   });
 
+  it.each([
+    ['git@github-work:o/r.git'],
+    ['http://proxy@127.0.0.1:8080/git/o/r'],
+    ['https://github.com/o/r/'],
+  ])('reads owner/name from an origin without github.com in it: %s', async origin => {
+    const run = fakeRun({ origin });
+    await new ClaudeIntegration({ run }).requestReview(3, '/repo');
+    expect(run.calls.find(c => c.cmd === 'gh').args[3]).toBe('repos/o/r/issues/3/comments');
+  });
+
   it('a failed post is reported, not thrown', async () => {
     const result = await new ClaudeIntegration({ run: fakeRun({ fail: 'HTTP 403' }) }).requestReview(3, '/repo');
     expect(result.success).toBe(false);

@@ -21,7 +21,9 @@ class ClaudeIntegration {
         encoding: 'utf8',
       })
     ).trim();
-    const m = url.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/);
+    // The last two path segments: github.com, an SSH host alias
+    // (git@github-work:o/r.git) and a local git proxy (…/git/o/r) all end so.
+    const m = url.match(/[:/]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/);
     if (!m) {
       throw new Error(`origin is not a GitHub repo: ${url}`);
     }

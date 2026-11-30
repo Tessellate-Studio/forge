@@ -37,22 +37,42 @@ function sources() {
 const LITERAL = String.raw`"([^"$<{]+)"|([A-Za-z][\w-]*)`;
 const CREATE = new RegExp(String.raw`label create\s+(?:${LITERAL})`, 'g');
 const APPLY = new RegExp(String.raw`--add-label\s+(?:${LITERAL})`, 'g');
-const COLOR = /--color\s+([0-9a-fA-F]{6})/;
+const COLOR = /--color\s+([0-9a-fA-F]{6})|color=['"]?([0-9a-fA-F]{6})/;
+// The REST forms (forge#218: porcelain fails in a cloud session, so the
+// commands forge gives are `gh api`): `-f name=X` on a `/labels` path creates,
+// `labels[]=X` applies. Quoted or not; a variable (`${x}`, `$l`, `<name>`) is skipped.
+const Q_NAME = String.raw`'([^'$<{]+)'|"([^"$<{]+)"|([A-Za-z][\w-]*)`;
+const REST_CREATE = new RegExp(
+  String.raw`/labels\b.*?-f\s+(?:'name=([^'$<{]+)'|"name=([^"$<{]+)"|name=(?:${Q_NAME}))`,
+  'g'
+);
+const REST_APPLY = new RegExp(
+  String.raw`(?:'labels\[\]=([^'$<{]+)'|"labels\[\]=([^"$<{]+)"|labels\[\]=([A-Za-z][\w-]*))`,
+  'g'
+);
+const CREATES = [CREATE, REST_CREATE];
+
+/** Every label name a line creates or applies, with the colour of a create. */
+function labelsOn(line) {
+  const out = [];
+  [CREATE, APPLY, REST_CREATE, REST_APPLY].forEach(re => {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(line))) {
+      const name = m.slice(1).find(Boolean);
+      const c = CREATES.includes(re) ? line.match(COLOR) : null;
+      out.push({ name, color: c ? c[1] || c[2] : null });
+    }
+  });
+  return out;
+}
 
 function uses() {
   const out = [];
   sources().forEach(file => {
     const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
     text.split('\n').forEach((line, i) => {
-      [CREATE, APPLY].forEach(re => {
-        re.lastIndex = 0;
-        let m;
-        while ((m = re.exec(line))) {
-          const name = m[1] || m[2];
-          const color = re === CREATE ? (line.match(COLOR) || [])[1] : null;
-          out.push({ where: `${file}:${i + 1}`, name, color });
-        }
-      });
+      labelsOn(line).forEach(u => out.push({ where: `${file}:${i + 1}`, ...u }));
     });
   });
   return out;
@@ -64,6 +84,21 @@ describe('the label registry is the only source of labels', () => {
   it('finds the label instructions it is meant to police', () => {
     // Guard against a regex that silently matches nothing.
     expect(found.some(u => u.name === 'on hold')).toBe(true);
+  });
+
+  it.each([
+    [`gh api -X POST repos/o/r/labels -f name='on hold' -f color='aaaaaa'`, { name: 'on hold', color: 'aaaaaa' }],
+    [`gh api -X POST repos/o/r/labels -f name=claimed -f color=fbca04`, { name: 'claimed', color: 'fbca04' }],
+    [`gh api repos/o/r/labels -f "name=needs-reveiw"`, { name: 'needs-reveiw', color: null }],
+    [`gh api -X POST repos/o/r/issues/1/labels -f 'labels[]=on hold'`, { name: 'on hold', color: null }],
+    [`gh api repos/o/r/issues/1/labels -f labels[]=needs-reveiw`, { name: 'needs-reveiw', color: null }],
+  ])('reads the REST form %s (forge#218)', (line, use) => {
+    expect(labelsOn(line)).toContainEqual(use);
+  });
+
+  it('skips a REST form whose name is a variable', () => {
+    expect(labelsOn("gh api repos/o/r/labels -f name='${spec.name}'")).toEqual([]);
+    expect(labelsOn("-f 'labels[]=$LABEL'")).toEqual([]);
   });
 
   it('every label forge creates or applies is in the registry', () => {

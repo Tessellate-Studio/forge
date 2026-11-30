@@ -48,11 +48,43 @@ function sourceFiles(dir) {
   });
 }
 
-/** Code with line comments and block comments blanked, line numbers kept. */
-const withoutComments = text =>
-  text
-    .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '))
-    .replace(/(^|[^:'"`\\])\/\/[^\n]*/g, (m, lead) => lead + ' '.repeat(m.length - lead.length));
+/**
+ * Code with its comments blanked, line numbers kept. A scanner, not a regex:
+ * `//` or `/*` inside a string ('x//y', 'src/**' + '/*.js') is not a comment
+ * and must not hide the code after it.
+ */
+function withoutComments(text) {
+  let out = '';
+  let quote = null; // ', " or ` while inside a string
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quote) {
+      out += c;
+      if (c === '\\') {
+        out += text[i + 1] || '';
+        i += 1;
+      } else if (c === quote) {
+        quote = null;
+      }
+    } else if (c === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i);
+      const stop = end < 0 ? text.length : end;
+      out += ' '.repeat(stop - i);
+      i = stop - 1;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop - 1;
+    } else {
+      if (c === "'" || c === '"' || c === '`') {
+        quote = c;
+      }
+      out += c;
+    }
+  }
+  return out;
+}
 
 function offenders(files) {
   const found = [];
@@ -87,6 +119,9 @@ describe('no gh porcelain in forge code (forge#218)', () => {
     ['execSync(`gh pr comment ${n} --body "${b}"`)'],
     ["execSync('gh auth status')"],
     ["gh(['auth', 'status'])"],
+    // A `//` or `/*` inside a string is not a comment, and hides nothing.
+    ["const u = 'x//y'; await gh(['pr', 'merge', n]);"],
+    ["const g = 'src/**/*.js'; await gh(['pr', 'view', n]); const h = 'a*/b';"],
   ])('would catch %s', snippet => {
     const tmp = path.join(require('os').tmpdir(), `guard-${process.pid}.js`);
     fs.writeFileSync(tmp, snippet);

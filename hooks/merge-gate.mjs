@@ -60,18 +60,28 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString('utf8');
 };
 
-/** The checkout's current branch, or null (detached HEAD). Local, no network. */
+/**
+ * The branch a no-selector merge names: the pushed upstream's name (what
+ * `gh pr view` used), else the local name; null on a detached HEAD. Local,
+ * no network.
+ */
 const currentBranch = async cwd => {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', cwd || '.', 'branch', '--show-current'],
-      { encoding: 'utf8', timeout: 3_000 }
-    );
-    return stdout.trim() || null;
-  } catch {
-    return null;
+  const git = async args => {
+    try {
+      const { stdout } = await execFileAsync('git', ['-C', cwd || '.', ...args], {
+        encoding: 'utf8',
+        timeout: 3_000,
+      });
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
+  };
+  const upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']);
+  if (upstream && upstream.includes('/')) {
+    return upstream.slice(upstream.indexOf('/') + 1);
   }
+  return git(['branch', '--show-current']);
 };
 
 /** Emit a PreToolUse decision in the shape forge's other hooks already use. */

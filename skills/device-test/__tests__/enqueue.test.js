@@ -224,6 +224,16 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
     await expect(inheritedPriority('o/r', 40, run)).resolves.toBe('P0');
   });
 
+  it.each([['#12'], ['https://github.com/o/r/pull/12'], [12]])(
+    'reads --verifies %s as PR 12, not as a branch name',
+    async verifies => {
+      const run = fake([
+        [/^repos\/o\/r\/pulls\/12$/, pull(['🔴 P1'])],
+      ]);
+      await expect(inheritedPriority('o/r', verifies, run)).resolves.toBe('P1');
+    }
+  );
+
   it('files at the default priority when nothing can be read', async () => {
     const run = fake([[/./, new Error('HTTP 502')]]);
     await expect(inheritedPriority('o/r', 40, run)).resolves.toBe('P2');

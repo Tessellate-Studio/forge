@@ -159,16 +159,19 @@ function priorityFrom(labelLists) {
  * rather than failing the enqueue — a test with the wrong rank is still a
  * test; a test never filed is a change nobody checks.
  */
-async function inheritedPriority(repo, verifies, run = gh) {
-  if (!verifies) {
+async function inheritedPriority(repo, given, run = gh) {
+  // `12`, `#12` or a PR URL all name PR 12; anything else names nothing.
+  const number = String(given || '').match(/(?:^#?|\/pull\/)(\d+)\/?$/);
+  if (!number) {
     return DEFAULT_PRIORITY;
   }
+  const verifies = number[1];
   const labelsOfIssue = async (where, n) =>
     (JSON.parse(await run(['api', `repos/${where}/issues/${n}`])).labels || []).map(
       l => l.name
     );
   try {
-    const pr = await rest.prView(run, repo, String(verifies));
+    const pr = await rest.prView(run, repo, verifies);
     const lists = [pr.labels.map(l => l.name)];
     // A PR can close an issue in ANOTHER repo (alate PR → loom issue). REST
     // has no closing references, so they are read off the body's keywords.
