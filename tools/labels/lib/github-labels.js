@@ -6,6 +6,7 @@
 
 const { execFileSync } = require('child_process');
 const { makeGithub, slug } = require('../../backlog-migrate/lib/github');
+const rest = require('../../github-rest/lib/rest');
 
 function defaultRun(args) {
   return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -46,8 +47,8 @@ function makeLabelGithub({ run = defaultRun } = {}) {
 
     // Deletes the LABEL (the items stay). Bootstrap calls it for a duplicate
     // whose items were moved first, or a retired label still on nothing.
-    deleteLabel: (repo, name) =>
-      run(['label', 'delete', name, '-R', slug(repo), '--yes']),
+    // REST, not `gh label delete` (GraphQL, refused in a cloud session: forge#218).
+    deleteLabel: (repo, name) => rest.deleteLabel(run, slug(repo), name),
   };
 }
 

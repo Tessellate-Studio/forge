@@ -35,8 +35,10 @@ const {
   classifyMergeCommand,
   looksLikeMerge,
   mergeTarget,
+  prNumberFor,
   REASON,
 } = require('./lib/merge-gate.js');
+const { repoFromRemote } = require('../tools/github-rest/lib/rest.js');
 const { withDeadline } = require('./lib/session-start.js');
 
 // The hint below tells a human to create a label; it reads the name, colour
@@ -57,6 +59,39 @@ const readStdin = async () => {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
+};
+
+/**
+ * The branch a no-selector merge names: the pushed upstream's name (what
+ * `gh pr view` used), else the local name; null on a detached HEAD. Local,
+ * no network.
+ */
+const currentBranch = async cwd => {
+  const git = async args => {
+    try {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['-C', cwd || '.', ...args],
+        {
+          encoding: 'utf8',
+          timeout: 3_000,
+        }
+      );
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
+  };
+  const upstream = await git([
+    'rev-parse',
+    '--abbrev-ref',
+    '--symbolic-full-name',
+    '@{upstream}',
+  ]);
+  if (upstream && upstream.includes('/')) {
+    return upstream.slice(upstream.indexOf('/') + 1);
+  }
+  return git(['branch', '--show-current']);
 };
 
 /** Emit a PreToolUse decision in the shape forge's other hooks already use. */
@@ -83,25 +118,9 @@ const originSlug = async cwd => {
       ['-C', cwd || '.', 'remote', 'get-url', 'origin'],
       { encoding: 'utf8', timeout: 3_000 }
     );
-    const match = stdout
-      .trim()
-      .match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/);
-    return match ? match[1] : null;
-  } catch {
-    return null;
-  }
-};
-
-/** The PR number a branch/URL selector — or the current branch — names. */
-const prNumberFor = async (selector, repo, cwd) => {
-  const args = selector ? ['pr', 'view', selector, '-R', repo] : ['pr', 'view'];
-  try {
-    const { stdout } = await execFileAsync(
-      'gh',
-      [...args, '--json', 'number', '--jq', '.number'],
-      { cwd: cwd || undefined, encoding: 'utf8', timeout: 5_000 }
-    );
-    return /^\d+$/.test(stdout.trim()) ? stdout.trim() : null;
+    // The shared parser: it also reads an SSH host alias and a local git
+    // proxy origin, where a github.com-only match returned null.
+    return repoFromRemote(stdout);
   } catch {
     return null;
   }
@@ -137,6 +156,7 @@ const deviceCheck = async (command, cwd) => {
 
   // A hook: the short gh budget (see setGhBudget in tools/work-claim/lib/claim.js).
   const {
+    gh,
     setGhBudget,
     HOOK_GH_TIMEOUT_MS,
   } = require('../tools/work-claim/lib/claim.js');
@@ -144,7 +164,12 @@ const deviceCheck = async (command, cwd) => {
   if (!trackedRepo(repo)) {
     return { status: 'clear', detail: `${repo} has no device-test queue` };
   }
-  const pr = target.pr || (await prNumberFor(target.selector, repo, cwd));
+  const pr =
+    target.pr ||
+    (await prNumberFor(target.selector, repo, {
+      run: args => gh(args),
+      currentBranch: () => currentBranch(cwd),
+    }));
   if (!pr) {
     return {
       status: 'unknown',
@@ -160,8 +185,10 @@ const DEVICE_REFUSAL = ({ detail, repo, pr }) =>
     '\n\nEither:',
     '\n  1. Run the test first (/forge:device-test), close it `completed` when it passes, then merge; or',
     '\n  2. Merge before a device pass ON PURPOSE, and say so on the PR, where it stays:',
-    `\n     gh label create ${UNVERIFIED.name} -R ${repo} --color ${UNVERIFIED.color} --description "${UNVERIFIED.description}" || true`,
-    `\n     gh pr edit ${pr} -R ${repo} --add-label ${UNVERIFIED.name}`,
+    // REST, not `gh label create` / `gh pr edit`: those go through GraphQL,
+    // which a cloud session refuses (forge#218).
+    `\n     gh api -X POST repos/${repo}/labels -f name='${UNVERIFIED.name}' -f color='${UNVERIFIED.color}' -f description='${UNVERIFIED.description}' || true`,
+    `\n     gh api -X POST repos/${repo}/issues/${pr}/labels -f 'labels[]=${UNVERIFIED.name}'`,
     '\n\nShipping first is often right — an OTA-delivered change can only be tested once it ships.',
     ' What this changes is that it is no longer silent. Do not add the label just to get past this',
     ' hook: if the change has not been thought about, ask the user.',
@@ -184,7 +211,7 @@ const REFUSAL = detail =>
     '\n   still running. Run checks-gate (below) first, as its own step. It writes the',
     '\n   auto-ship ledger row itself.',
     "\n\n2. A merge you were asked for — gate it on checks-gate's OWN exit status:",
-    '\n   node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh pr merge <n> -R <owner/name> --squash',
+    '\n   node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh api -X PUT repos/<owner/name>/pulls/<n>/merge -f merge_method=squash',
     '\n   It waits for checks to appear and retries a failed read, so a network blip is not "red".',
     "\n   Never pipe it: `| tail` hands `&&` tail's exit code, not the checks'.",
     '\n   (`gh pr checks <n> --watch >/dev/null && …` is still accepted, but reads those as red.)',
@@ -244,7 +271,7 @@ const main = async () => {
         err?.message ?? 'unknown error'
       }). ` +
         'This fails closed on purpose. Merge through safe-merge, or through ' +
-        '`node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh pr merge <n> --squash`.'
+        '`node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh api -X PUT repos/<owner/name>/pulls/<n>/merge -f merge_method=squash`.'
     );
     return;
   }
@@ -295,7 +322,7 @@ main().catch(err => {
         err?.message ?? 'unknown error'
       }). ` +
         'It fails closed. Merge through safe-merge, or through ' +
-        '`node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh pr merge <n> --squash`.'
+        '`node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh api -X PUT repos/<owner/name>/pulls/<n>/merge -f merge_method=squash`.'
     );
     return;
   }

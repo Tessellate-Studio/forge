@@ -5,7 +5,13 @@ function run(argv, live) {
   const out = [];
   const err = [];
   const code = main(argv, {
-    run: () => JSON.stringify(live || []),
+    // What `gh api --paginate --jq` prints: one label per line. REST, not
+    // `gh label list`, which goes through GraphQL (forge#218).
+    run: (cmd, args) => {
+      expect(cmd).toBe('gh');
+      expect(args[0]).toBe('api');
+      return (live || []).map(l => JSON.stringify(l)).join('\n');
+    },
     out: s => out.push(s),
     err: s => err.push(s),
   });

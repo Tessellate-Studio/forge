@@ -115,13 +115,18 @@ describe('checkBump', () => {
 describe('checkPrBump (gh, live base tip)', () => {
   const fakeGh = ({ head, base, viewFails, readFails }) =>
     jest.fn(async args => {
-      if (args[0] === 'pr') {
+      // Every read is REST: `gh pr view` goes through GraphQL, which a cloud
+      // session refuses (forge#218).
+      expect(args[0]).toBe('api');
+      if (/\/pulls\/\d+$/.test(args[1])) {
         return viewFails
           ? { stdout: '', stderr: 'HTTP 502', code: 1 }
           : {
               stdout: JSON.stringify({
-                headRefOid: 'abc123',
-                baseRefName: 'master',
+                number: 184,
+                state: 'open',
+                head: { sha: 'abc123' },
+                base: { ref: 'master' },
               }),
               stderr: '',
               code: 0,

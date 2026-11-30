@@ -24,6 +24,8 @@
 
 'use strict';
 
+const rest = require('../../github-rest/lib/rest');
+
 const RESULT = {
   GREEN: 'GREEN',
   RED: 'RED',
@@ -216,4 +218,21 @@ async function waitForChecks({
   }
 }
 
-module.exports = { classifyRead, repoHasCi, waitForChecks, RESULT };
+/**
+ * One read of the PR's checks, by REST (forge#218: `gh pr checks` goes through
+ * GraphQL, which a cloud session refuses). Returns the `{stdout, stderr}` the
+ * porcelain read gave, so classifyRead judges it exactly as before: a list of
+ * `{name, bucket}` rows on success, gh's error on stderr otherwise.
+ *
+ * @param {(args: string[]) => Promise<{stdout: string, stderr: string, code: number}>} gh
+ */
+async function readChecks(gh, repo, pr) {
+  try {
+    const rows = await rest.prChecks(rest.throwing(gh), repo, pr);
+    return { stdout: rows.length ? JSON.stringify(rows) : '', stderr: '' };
+  } catch (error) {
+    return { stdout: '', stderr: rest.errorText(error) };
+  }
+}
+
+module.exports = { classifyRead, readChecks, repoHasCi, waitForChecks, RESULT };

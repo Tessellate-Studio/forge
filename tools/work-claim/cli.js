@@ -58,6 +58,7 @@ const {
   claimDetails,
 } = require('./lib/claim');
 const { stripCode, NOT_WAITING, clip, humanIdle } = require('./lib/protocol');
+const { createLabel } = require('../github-rest/lib/rest');
 
 /**
  * "Is this claim mine?" compares session ids, or a named `--holder` (see
@@ -211,7 +212,7 @@ async function relatedRefs(repo, number) {
 }
 
 /** Create the label if the repo has never had one. Idempotent — an existing
- *  label makes `gh label create` fail, which is not an error here. */
+ *  label makes the create fail (HTTP 422), which is not an error here. */
 function addLabel(repo, number) {
   return gh([
     'api',
@@ -233,17 +234,12 @@ async function tryLabel(repo, number) {
 
 async function ensureLabel(repo) {
   try {
-    await gh([
-      'label',
-      'create',
-      CLAIM_LABEL,
-      '--repo',
-      repo,
-      '--color',
-      CLAIM_LABEL_COLOR,
-      '--description',
-      CLAIM_LABEL_DESC,
-    ]);
+    // REST, not `gh label create` (GraphQL, refused in a cloud session: forge#218).
+    await createLabel(args => gh(args), repo, {
+      name: CLAIM_LABEL,
+      color: CLAIM_LABEL_COLOR,
+      description: CLAIM_LABEL_DESC,
+    });
   } catch {
     /* already exists — the only outcome we care about is that it is there */
   }

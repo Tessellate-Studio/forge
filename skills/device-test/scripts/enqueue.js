@@ -19,6 +19,16 @@ const {
   listLabelledIssues,
 } = require('./queue-lib');
 
+const rest = require(path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'tools',
+  'github-rest',
+  'lib',
+  'rest.js'
+));
 const { gh } = require(path.join(
   __dirname,
   '..',
@@ -149,43 +159,34 @@ function priorityFrom(labelLists) {
  * rather than failing the enqueue — a test with the wrong rank is still a
  * test; a test never filed is a change nobody checks.
  */
-async function inheritedPriority(repo, verifies) {
-  if (!verifies) {
+async function inheritedPriority(repo, given, run = gh) {
+  // `12`, `#12` or a PR URL all name PR 12; anything else names nothing.
+  const number = String(given || '').match(/(?:^#?|\/pull\/)(\d+)\/?$/);
+  if (!number) {
     return DEFAULT_PRIORITY;
   }
+  const verifies = number[1];
+  const names = item => item.labels.map(l => l.name);
   try {
-    const out = await gh([
-      'pr',
-      'view',
-      String(verifies),
-      '-R',
-      repo,
-      '--json',
-      'labels,closingIssuesReferences',
-    ]);
-    const pr = JSON.parse(out);
-    const lists = [(pr.labels || []).map(l => l.name)];
-    for (const ref of pr.closingIssuesReferences || []) {
-      // A PR can close an issue in ANOTHER repo (alate PR → loom issue).
-      const r = ref.repository;
-      const where =
-        r && r.owner && r.name ? `${r.owner.login}/${r.name}` : repo;
-      const issue = JSON.parse(
-        await gh(['api', `repos/${where}/issues/${ref.number}`])
-      );
-      lists.push((issue.labels || []).map(l => l.name));
+    // One read: the issues endpoint serves a PR too, and says which it is.
+    const item = await rest.getIssue(run, repo, verifies);
+    if (!item.isPr) {
+      return priorityFrom([names(item)]);
     }
-    return priorityFrom(lists);
+    // A PR can close an issue in ANOTHER repo (alate PR → loom issue). REST
+    // has no closing references, so they are read off the body's keywords.
+    const closed = await Promise.all(
+      rest
+        .closingIssueRefs(item.body, repo)
+        // One closed issue that cannot be read costs its labels, not the PR's.
+        .map(ref =>
+          rest.getIssue(run, ref.repo, ref.number).catch(() => ({ labels: [] }))
+        )
+    );
+    return priorityFrom([names(item), ...closed.map(names)]);
   } catch {
-    // Not a PR (an issue number) — or gh failed. Try it as an issue.
-    try {
-      const issue = JSON.parse(
-        await gh(['api', `repos/${repo}/issues/${verifies}`])
-      );
-      return priorityFrom([(issue.labels || []).map(l => l.name)]);
-    } catch {
-      return DEFAULT_PRIORITY;
-    }
+    // Best effort: a lookup that fails files at the default priority.
+    return DEFAULT_PRIORITY;
   }
 }
 
@@ -212,15 +213,17 @@ function matchesIntent(issue, intent) {
  * detail becomes a comment on the existing issue instead.
  */
 
-async function enqueue({ repo, intent, fields, dryRun }) {
+async function enqueue({ repo, intent, fields, dryRun, run = gh }) {
+  // Payloads go through a temp file: work-claim's gh cannot pass stdin.
+  const api = rest.inputViaFile(run);
   const body = renderTestBody(fields);
   const priority =
     (fields && fields.priority && checkPriority(fields.priority)) ||
-    (await inheritedPriority(repo, fields && fields.verifies));
+    (await inheritedPriority(repo, fields && fields.verifies, run));
   const labels = labelsFor({ ...fields, priority });
   const title = `[device-test] ${intent}`;
 
-  const existing = (await listLabelledIssues(repo, 'open')).find(i =>
+  const existing = (await listLabelledIssues(repo, 'open', run)).find(i =>
     matchesIntent(i, intent)
   );
 
@@ -235,34 +238,19 @@ async function enqueue({ repo, intent, fields, dryRun }) {
   }
 
   if (existing) {
-    await gh([
-      'api',
-      `repos/${repo}/issues/${existing.number}/comments`,
-      '-f',
-      `body=${body}`,
-    ]);
+    await rest.commentIssue(api, repo, existing.number, body);
     return { action: 'append', number: existing.number };
   }
 
   // Send the repo's LIVE names: `labels` holds keys, and GitHub silently
   // creates a label for a name it does not have (github/docs#35718).
-  // `gh label list`, not `gh api --paginate`: the latter concatenates pages
-  // as `][`, which JSON.parse rejects once a repo has over 100 labels.
-  const live = JSON.parse(
-    (await gh(['label', 'list', '-R', repo, '-L', '500', '--json', 'name'])) ||
-      '[]'
-  );
-  const names = resolveLabels(labels, live);
-  const created = await gh([
-    'api',
-    `repos/${repo}/issues`,
-    '-f',
-    `title=${title}`,
-    '-f',
-    `body=${body}`,
-    ...names.flatMap(l => ['-f', `labels[]=${l}`]),
-  ]);
-  return { action: 'create', number: JSON.parse(created).number };
+  const names = resolveLabels(labels, await rest.listLabels(run, repo));
+  const created = await rest.createIssue(api, repo, {
+    title,
+    body,
+    labels: names,
+  });
+  return { action: 'create', number: created.number };
 }
 
 module.exports = {

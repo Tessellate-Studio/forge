@@ -10,6 +10,7 @@
 'use strict';
 
 const { MANIFEST_PATH, STATE, checkBump } = require('./bump');
+const rest = require('../../github-rest/lib/rest');
 
 /**
  * @param {(args: string[]) => Promise<{stdout: string, stderr: string, code: number}>} gh
@@ -19,22 +20,17 @@ const { MANIFEST_PATH, STATE, checkBump } = require('./bump');
  *   or state 'error' when GitHub could not be read (never treated as OK).
  */
 async function checkPrBump(gh, repo, pr) {
-  const view = await gh([
-    'pr',
-    'view',
-    String(pr),
-    '-R',
-    repo,
-    '--json',
-    'headRefOid,baseRefName',
-  ]);
+  // REST, not `gh pr view`: that goes through GraphQL, which a cloud session
+  // refuses (forge#218).
   let prInfo;
   try {
-    prInfo = JSON.parse(view.stdout);
-  } catch {
+    prInfo = await rest.prView(rest.throwing(gh), repo, String(pr));
+  } catch (error) {
     return {
       state: 'error',
-      detail: `could not read ${repo}#${pr}: ${firstLine(view.stderr)}`,
+      detail: `could not read ${repo}#${pr}: ${firstLine(
+        rest.errorText(error)
+      )}`,
     };
   }
 
