@@ -951,12 +951,14 @@ is minutes):
    regressed (run its test), patch from that starting point — don't re-discover.
 2. No match → TDD loop below; once the fix lands, add a new entry
    (symptom → root cause → fix → test → lesson). One-liners get logged too.
-   Key the new row by date — `YYYY-MM-DD` plus a letter for a second row the same
-   day (`2026-07-26a`, `2026-07-26b`) — never a hand-picked sequential number: two
-   sessions appending on different days then cannot collide, and a same-day clash
-   shows up as a visible letter conflict instead of a silent renumber. Rows already
-   carrying integers keep them, so existing "row 34" references stay valid. Check
-   who else is in the file first (see "Shared planning docs" above).
+   Key the new row by the date plus three random characters (`2026-12-01-k7q`;
+   alate: `node scripts/log-key.mjs`) — never "the next free letter" and never a
+   sequential number. Both are counters that each branch fills in from its own
+   base, so parallel sessions pick the same one, and a union-merged log keeps both
+   rows silently (alate, 2026-11: five duplicate keys on master; alate ADR 021).
+   Existing letter and integer keys keep their key, so "row 34" and "2026-07-26a"
+   references stay valid. Check who else is in the file first (see "Shared
+   planning docs" above).
 3. 3+ entries on one theme → promote to an anti-pattern (app's
    `memory/project_anti_patterns.md`, or here if app-agnostic).
 4. **Search the tracker for the same complaint, too — closed issues
