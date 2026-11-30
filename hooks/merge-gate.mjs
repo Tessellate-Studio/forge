@@ -69,16 +69,25 @@ const readStdin = async () => {
 const currentBranch = async cwd => {
   const git = async args => {
     try {
-      const { stdout } = await execFileAsync('git', ['-C', cwd || '.', ...args], {
-        encoding: 'utf8',
-        timeout: 3_000,
-      });
+      const { stdout } = await execFileAsync(
+        'git',
+        ['-C', cwd || '.', ...args],
+        {
+          encoding: 'utf8',
+          timeout: 3_000,
+        }
+      );
       return stdout.trim() || null;
     } catch {
       return null;
     }
   };
-  const upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']);
+  const upstream = await git([
+    'rev-parse',
+    '--abbrev-ref',
+    '--symbolic-full-name',
+    '@{upstream}',
+  ]);
   if (upstream && upstream.includes('/')) {
     return upstream.slice(upstream.indexOf('/') + 1);
   }

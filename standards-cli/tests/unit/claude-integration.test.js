@@ -6,7 +6,10 @@
 
 const ClaudeIntegration = require('../../lib/integrations/claude-integration');
 
-function fakeRun({ origin = 'git@github.com:Tessellate-Studio/alate.git', fail } = {}) {
+function fakeRun({
+  origin = 'git@github.com:Tessellate-Studio/alate.git',
+  fail,
+} = {}) {
   const calls = [];
   const run = (cmd, args, opts = {}) => {
     calls.push({ cmd, args, input: opts.input, shell: opts.shell });
@@ -19,12 +22,19 @@ function fakeRun({ origin = 'git@github.com:Tessellate-Studio/alate.git', fail }
 }
 
 describe('ClaudeIntegration comments by REST, with no shell (forge#218)', () => {
-  it('posts to the issues endpoint of the checkout\'s repo, the body on stdin', async () => {
+  it("posts to the issues endpoint of the checkout's repo, the body on stdin", async () => {
     const run = fakeRun();
     const claude = new ClaudeIntegration({ run });
     await claude.requestReview(12, '/repo');
     const ghCall = run.calls.find(c => c.cmd === 'gh');
-    expect(ghCall.args).toEqual(['api', '-X', 'POST', 'repos/Tessellate-Studio/alate/issues/12/comments', '--input', '-']);
+    expect(ghCall.args).toEqual([
+      'api',
+      '-X',
+      'POST',
+      'repos/Tessellate-Studio/alate/issues/12/comments',
+      '--input',
+      '-',
+    ]);
     expect(JSON.parse(ghCall.input).body).toMatch(/Please review this PR/);
     expect(ghCall.shell).toBeFalsy();
   });
@@ -33,7 +43,11 @@ describe('ClaudeIntegration comments by REST, with no shell (forge#218)', () => 
     const run = fakeRun();
     const claude = new ClaudeIntegration({ run });
     const evil = '"; $(touch /tmp/pwned) `id` "';
-    await claude.createReviewComment(5, [{ priority: 'low', line: 1, suggestion: evil }], '/repo');
+    await claude.createReviewComment(
+      5,
+      [{ priority: 'low', line: 1, suggestion: evil }],
+      '/repo'
+    );
     const ghCall = run.calls.find(c => c.cmd === 'gh');
     expect(JSON.parse(ghCall.input).body).toContain(evil);
     expect(ghCall.args.join(' ')).not.toContain('touch');
@@ -42,21 +56,30 @@ describe('ClaudeIntegration comments by REST, with no shell (forge#218)', () => 
   it('reads an https origin too', async () => {
     const run = fakeRun({ origin: 'https://github.com/o/r.git' });
     await new ClaudeIntegration({ run }).requestReview(3, '/repo');
-    expect(run.calls.find(c => c.cmd === 'gh').args[3]).toBe('repos/o/r/issues/3/comments');
+    expect(run.calls.find(c => c.cmd === 'gh').args[3]).toBe(
+      'repos/o/r/issues/3/comments'
+    );
   });
 
   it.each([
     ['git@github-work:o/r.git'],
     ['http://proxy@127.0.0.1:8080/git/o/r'],
     ['https://github.com/o/r/'],
-  ])('reads owner/name from an origin without github.com in it: %s', async origin => {
-    const run = fakeRun({ origin });
-    await new ClaudeIntegration({ run }).requestReview(3, '/repo');
-    expect(run.calls.find(c => c.cmd === 'gh').args[3]).toBe('repos/o/r/issues/3/comments');
-  });
+  ])(
+    'reads owner/name from an origin without github.com in it: %s',
+    async origin => {
+      const run = fakeRun({ origin });
+      await new ClaudeIntegration({ run }).requestReview(3, '/repo');
+      expect(run.calls.find(c => c.cmd === 'gh').args[3]).toBe(
+        'repos/o/r/issues/3/comments'
+      );
+    }
+  );
 
   it('a failed post is reported, not thrown', async () => {
-    const result = await new ClaudeIntegration({ run: fakeRun({ fail: 'HTTP 403' }) }).requestReview(3, '/repo');
+    const result = await new ClaudeIntegration({
+      run: fakeRun({ fail: 'HTTP 403' }),
+    }).requestReview(3, '/repo');
     expect(result.success).toBe(false);
   });
 
@@ -64,6 +87,9 @@ describe('ClaudeIntegration comments by REST, with no shell (forge#218)', () => 
     const run = fakeRun();
     const status = await new ClaudeIntegration({ run }).checkIntegration();
     expect(status).toMatchObject({ available: true, authenticated: true });
-    expect(run.calls.map(c => c.args.join(' '))).toEqual(['--version', 'api rate_limit']);
+    expect(run.calls.map(c => c.args.join(' '))).toEqual([
+      '--version',
+      'api rate_limit',
+    ]);
   });
 });

@@ -294,7 +294,7 @@ describe('waitForChecks — a repo with no CI', () => {
 // forge#218: the read was `gh pr checks`, which goes through GraphQL and fails
 // in a cloud session. It reads REST now and hands classifyRead the same
 // `{stdout, stderr}` the porcelain read gave.
-describe('readChecks — one REST read of a PR\'s checks (forge#218)', () => {
+describe("readChecks — one REST read of a PR's checks (forge#218)", () => {
   const { readChecks } = require('../lib/gate');
   const ok = stdout => ({ stdout, stderr: '', code: 0 });
 
@@ -302,22 +302,37 @@ describe('readChecks — one REST read of a PR\'s checks (forge#218)', () => {
     const gh = jest.fn(async args => {
       expect(args[0]).toBe('api');
       if (args.some(a => /check-runs/.test(a))) {
-        return ok(JSON.stringify({ id: 1, name: 'mobile', status: 'completed', conclusion: 'success' }));
+        return ok(
+          JSON.stringify({
+            id: 1,
+            name: 'mobile',
+            status: 'completed',
+            conclusion: 'success',
+          })
+        );
       }
       return ok(JSON.stringify({ statuses: [] }));
     });
     const read = await readChecks(gh, 'o/r', '5');
-    expect(JSON.parse(read.stdout)).toEqual([{ name: 'mobile', bucket: 'pass' }]);
+    expect(JSON.parse(read.stdout)).toEqual([
+      { name: 'mobile', bucket: 'pass' },
+    ]);
     expect(classifyRead(read).state).toBe('green');
   });
 
   it('no checks reads as absent, as before', async () => {
-    const gh = jest.fn(async args => ok(args.some(a => /check-runs/.test(a)) ? '' : '{"statuses":[]}'));
+    const gh = jest.fn(async args =>
+      ok(args.some(a => /check-runs/.test(a)) ? '' : '{"statuses":[]}')
+    );
     expect(classifyRead(await readChecks(gh, 'o/r', '5')).state).toBe('absent');
   });
 
   it('a failed read is transient, never a result', async () => {
-    const gh = jest.fn(async () => ({ stdout: '', stderr: 'HTTP 502: Bad Gateway', code: 1 }));
+    const gh = jest.fn(async () => ({
+      stdout: '',
+      stderr: 'HTTP 502: Bad Gateway',
+      code: 1,
+    }));
     const read = await readChecks(gh, 'o/r', '5');
     expect(classifyRead(read).state).toBe('transient');
   });

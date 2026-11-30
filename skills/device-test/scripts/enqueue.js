@@ -179,7 +179,9 @@ async function inheritedPriority(repo, given, run = gh) {
       rest
         .closingIssueRefs(item.body, repo)
         // One closed issue that cannot be read costs its labels, not the PR's.
-        .map(ref => rest.getIssue(run, ref.repo, ref.number).catch(() => ({ labels: [] })))
+        .map(ref =>
+          rest.getIssue(run, ref.repo, ref.number).catch(() => ({ labels: [] }))
+        )
     );
     return priorityFrom([names(item), ...closed.map(names)]);
   } catch {
@@ -243,7 +245,11 @@ async function enqueue({ repo, intent, fields, dryRun, run = gh }) {
   // Send the repo's LIVE names: `labels` holds keys, and GitHub silently
   // creates a label for a name it does not have (github/docs#35718).
   const names = resolveLabels(labels, await rest.listLabels(run, repo));
-  const created = await rest.createIssue(api, repo, { title, body, labels: names });
+  const created = await rest.createIssue(api, repo, {
+    title,
+    body,
+    labels: names,
+  });
   return { action: 'create', number: created.number };
 }
 

@@ -28,7 +28,9 @@ async function checkPrBump(gh, repo, pr) {
   } catch (error) {
     return {
       state: 'error',
-      detail: `could not read ${repo}#${pr}: ${firstLine(rest.errorText(error))}`,
+      detail: `could not read ${repo}#${pr}: ${firstLine(
+        rest.errorText(error)
+      )}`,
     };
   }
 

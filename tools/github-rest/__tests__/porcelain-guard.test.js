@@ -16,19 +16,36 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
-const DIRS = ['hooks', 'tools', 'skills', 'standards-cli/lib', 'standards-cli/cli', 'references', 'rubric'];
+const DIRS = [
+  'hooks',
+  'tools',
+  'skills',
+  'standards-cli/lib',
+  'standards-cli/cli',
+  'references',
+  'rubric',
+];
 const PORCELAIN = '(?:pr|issue|label|repo|search|release)';
 const VERB =
   '(?:view|list|checks|merge|create|edit|delete|comment|close|reopen|status|diff|ready|clone)';
 
 const PATTERNS = [
   // gh([...]) / run([...]) / spawn('gh', [...]) / execFile*('gh', [...]) — first arg a porcelain group
-  new RegExp(`(?:\\bgh|\\brun|\\bspawn\\w*|\\bexecFile\\w*)\\(\\s*(?:['"]gh['"]\\s*,\\s*)?\\[\\s*['"]${PORCELAIN}['"]`, 'g'),
+  new RegExp(
+    `(?:\\bgh|\\brun|\\bspawn\\w*|\\bexecFile\\w*)\\(\\s*(?:['"]gh['"]\\s*,\\s*)?\\[\\s*['"]${PORCELAIN}['"]`,
+    'g'
+  ),
   // an argument list built ahead of the call: = ['pr', 'view' …] / ? ['pr', 'view' …]
   // (the verb is named, so a flag list like ['repo', 'pr', …] is not a call)
-  new RegExp(`[=?:]\\s*\\[\\s*['"]${PORCELAIN}['"]\\s*,\\s*['"]${VERB}['"]`, 'g'),
+  new RegExp(
+    `[=?:]\\s*\\[\\s*['"]${PORCELAIN}['"]\\s*,\\s*['"]${VERB}['"]`,
+    'g'
+  ),
   // a shell string handed to exec: execSync('gh pr …') / exec(`gh issue …`)
-  new RegExp(`\\bexec\\w*\\(\\s*[\`'"]gh\\s+(?:${PORCELAIN}\\s|auth\\s+status)`, 'g'),
+  new RegExp(
+    `\\bexec\\w*\\(\\s*[\`'"]gh\\s+(?:${PORCELAIN}\\s|auth\\s+status)`,
+    'g'
+  ),
   // gh auth status as an argument list
   /\[\s*['"]auth['"]\s*,\s*['"]status['"]/g,
 ];
@@ -40,7 +57,13 @@ function sourceFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      return ['node_modules', '__tests__', '__fixtures__', 'test-support', 'tests'].includes(entry.name)
+      return [
+        'node_modules',
+        '__tests__',
+        '__fixtures__',
+        'test-support',
+        'tests',
+      ].includes(entry.name)
         ? []
         : sourceFiles(full);
     }
@@ -133,7 +156,7 @@ describe('no gh porcelain in forge code (forge#218)', () => {
   });
 
   it.each([
-    ["// `gh pr merge` used to run here"],
+    ['// `gh pr merge` used to run here'],
     ["const USAGE = 'then: gh pr merge <n> --squash';"],
     ["await gh(['api', `repos/${repo}/pulls/${n}`])"],
   ])('leaves %s alone (it names porcelain, it does not run it)', snippet => {

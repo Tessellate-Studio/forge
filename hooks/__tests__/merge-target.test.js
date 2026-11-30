@@ -93,30 +93,38 @@ describe('mergeTarget — which PR a merge names (forge#104)', () => {
 // cloud merge as "could not tell which PR". It reads REST now.
 describe('prNumberFor — the PR a selector or the current branch names (forge#218)', () => {
   const { prNumberFor } = require('../lib/merge-gate.js');
-  const pulls = rows => jest.fn(async args => {
-    expect(args[0]).toBe('api');
-    expect(args.join(' ')).toMatch(/^api repos\/o\/r\/pulls\?head=o%3A/);
-    return JSON.stringify(rows);
-  });
+  const pulls = rows =>
+    jest.fn(async args => {
+      expect(args[0]).toBe('api');
+      expect(args.join(' ')).toMatch(/^api repos\/o\/r\/pulls\?head=o%3A/);
+      return JSON.stringify(rows);
+    });
   const noBranch = async () => null;
 
   it('a number is the number, with no call', async () => {
     const run = jest.fn();
-    await expect(prNumberFor('752', 'o/r', { run, currentBranch: noBranch })).resolves.toBe('752');
+    await expect(
+      prNumberFor('752', 'o/r', { run, currentBranch: noBranch })
+    ).resolves.toBe('752');
     expect(run).not.toHaveBeenCalled();
   });
 
   it('a PR URL gives its number, with no call', async () => {
     const run = jest.fn();
     await expect(
-      prNumberFor('https://github.com/o/r/pull/31', 'o/r', { run, currentBranch: noBranch })
+      prNumberFor('https://github.com/o/r/pull/31', 'o/r', {
+        run,
+        currentBranch: noBranch,
+      })
     ).resolves.toBe('31');
     expect(run).not.toHaveBeenCalled();
   });
 
   it('a branch name is read by REST', async () => {
     const run = pulls([{ number: 9, state: 'open', head: {}, base: {} }]);
-    await expect(prNumberFor('fix/x', 'o/r', { run, currentBranch: noBranch })).resolves.toBe('9');
+    await expect(
+      prNumberFor('fix/x', 'o/r', { run, currentBranch: noBranch })
+    ).resolves.toBe('9');
   });
 
   it('no selector reads the current branch', async () => {
@@ -128,11 +136,17 @@ describe('prNumberFor — the PR a selector or the current branch names (forge#2
   });
 
   it('a branch with no PR, or a failed read, is null (the caller reads that as unknown)', async () => {
-    await expect(prNumberFor('none', 'o/r', { run: pulls([]), currentBranch: noBranch })).resolves.toBeNull();
+    await expect(
+      prNumberFor('none', 'o/r', { run: pulls([]), currentBranch: noBranch })
+    ).resolves.toBeNull();
     const failing = jest.fn(async () => {
       throw new Error('HTTP 502');
     });
-    await expect(prNumberFor('x', 'o/r', { run: failing, currentBranch: noBranch })).resolves.toBeNull();
-    await expect(prNumberFor(null, 'o/r', { run: failing, currentBranch: noBranch })).resolves.toBeNull();
+    await expect(
+      prNumberFor('x', 'o/r', { run: failing, currentBranch: noBranch })
+    ).resolves.toBeNull();
+    await expect(
+      prNumberFor(null, 'o/r', { run: failing, currentBranch: noBranch })
+    ).resolves.toBeNull();
   });
 });

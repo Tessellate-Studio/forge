@@ -84,7 +84,9 @@ function prView(run, repo, selector) {
     );
   }
   const owner = repo.split('/')[0];
-  const path = `repos/${repo}/pulls?head=${enc(`${owner}:${selector}`)}&state=all&per_page=1`;
+  const path = `repos/${repo}/pulls?head=${enc(
+    `${owner}:${selector}`
+  )}&state=all&per_page=1`;
   return then(run(['api', path]), out => {
     const rows = parse(out) || [];
     return rows.length ? pullShape(rows[0]) : null;
@@ -418,7 +420,12 @@ function removeLabels(run, repo, n, labels) {
   return labels.reduce(
     (prev, l) =>
       then(prev, () =>
-        run(['api', '-X', 'DELETE', `repos/${repo}/issues/${n}/labels/${enc(l)}`])
+        run([
+          'api',
+          '-X',
+          'DELETE',
+          `repos/${repo}/issues/${n}/labels/${enc(l)}`,
+        ])
       ),
     undefined
   );
@@ -465,7 +472,8 @@ function inputViaFile(run) {
 }
 
 /** gh's own error text off a failed call: stderr when there is one. */
-const errorText = error => String((error && (error.stderr || error.message)) || '').trim();
+const errorText = error =>
+  String((error && (error.stderr || error.message)) || '').trim();
 
 /**
  * owner/name from a git remote URL: the last two path segments, so
@@ -473,7 +481,9 @@ const errorText = error => String((error && (error.stderr || error.message)) || 
  * proxy (…/git/o/r) all read. Null when the URL has no two segments.
  */
 function repoFromRemote(url) {
-  const m = String(url || '').trim().match(/[:/]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/);
+  const m = String(url || '')
+    .trim()
+    .match(/[:/]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/);
   return m ? m[1] : null;
 }
 

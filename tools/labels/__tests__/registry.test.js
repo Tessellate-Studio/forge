@@ -72,7 +72,9 @@ function uses() {
   sources().forEach(file => {
     const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
     text.split('\n').forEach((line, i) => {
-      labelsOn(line).forEach(u => out.push({ where: `${file}:${i + 1}`, ...u }));
+      labelsOn(line).forEach(u =>
+        out.push({ where: `${file}:${i + 1}`, ...u })
+      );
     });
   });
   return out;
@@ -87,17 +89,34 @@ describe('the label registry is the only source of labels', () => {
   });
 
   it.each([
-    [`gh api -X POST repos/o/r/labels -f name='on hold' -f color='aaaaaa'`, { name: 'on hold', color: 'aaaaaa' }],
-    [`gh api -X POST repos/o/r/labels -f name=claimed -f color=fbca04`, { name: 'claimed', color: 'fbca04' }],
-    [`gh api repos/o/r/labels -f "name=needs-reveiw"`, { name: 'needs-reveiw', color: null }],
-    [`gh api -X POST repos/o/r/issues/1/labels -f 'labels[]=on hold'`, { name: 'on hold', color: null }],
-    [`gh api repos/o/r/issues/1/labels -f labels[]=needs-reveiw`, { name: 'needs-reveiw', color: null }],
+    [
+      `gh api -X POST repos/o/r/labels -f name='on hold' -f color='aaaaaa'`,
+      { name: 'on hold', color: 'aaaaaa' },
+    ],
+    [
+      `gh api -X POST repos/o/r/labels -f name=claimed -f color=fbca04`,
+      { name: 'claimed', color: 'fbca04' },
+    ],
+    [
+      `gh api repos/o/r/labels -f "name=needs-reveiw"`,
+      { name: 'needs-reveiw', color: null },
+    ],
+    [
+      `gh api -X POST repos/o/r/issues/1/labels -f 'labels[]=on hold'`,
+      { name: 'on hold', color: null },
+    ],
+    [
+      `gh api repos/o/r/issues/1/labels -f labels[]=needs-reveiw`,
+      { name: 'needs-reveiw', color: null },
+    ],
   ])('reads the REST form %s (forge#218)', (line, use) => {
     expect(labelsOn(line)).toContainEqual(use);
   });
 
   it('skips a REST form whose name is a variable', () => {
-    expect(labelsOn("gh api repos/o/r/labels -f name='${spec.name}'")).toEqual([]);
+    expect(labelsOn("gh api repos/o/r/labels -f name='${spec.name}'")).toEqual(
+      []
+    );
     expect(labelsOn("-f 'labels[]=$LABEL'")).toEqual([]);
   });
 

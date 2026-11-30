@@ -6,17 +6,6 @@ const {
   versionAtLeast,
 } = require('../lib/github');
 
-function recorder(outputs = {}) {
-  const calls = [];
-  const run = (args, input) => {
-    calls.push({ args, input });
-    const k = args.slice(0, 2).join(' ');
-    const o = outputs[k];
-    return typeof o === 'function' ? o(args, input) : o || '';
-  };
-  return { calls, run };
-}
-
 describe('gh wrapper', () => {
   test('version parsing and the 2.94 floor', () => {
     expect(parseVersion('gh version 2.98.0 (2026-08-20)\nhttps://…')).toEqual([
@@ -36,7 +25,9 @@ describe('gh wrapper', () => {
       expect(args[0]).toBe('api');
       const path = args.find(a => /^repos\//.test(a));
       for (const [re, out] of answers) {
-        if (re.test(path)) return typeof out === 'function' ? out(args, input) : out;
+        if (re.test(path)) {
+          return typeof out === 'function' ? out(args, input) : out;
+        }
       }
       return '{}';
     };
@@ -45,7 +36,14 @@ describe('gh wrapper', () => {
 
   test('createIssue sends labels in the create call and the body as JSON on stdin', () => {
     const { calls, run } = restRecorder([
-      [/issues$/, JSON.stringify({ number: 42, id: 1, html_url: 'https://github.com/Tessellate-Studio/loom/issues/42' })],
+      [
+        /issues$/,
+        JSON.stringify({
+          number: 42,
+          id: 1,
+          html_url: 'https://github.com/Tessellate-Studio/loom/issues/42',
+        }),
+      ],
     ]);
     const gh = makeGithub({ run });
     const out = gh.createIssue('loom', {
@@ -57,16 +55,41 @@ describe('gh wrapper', () => {
       number: 42,
       url: 'https://github.com/Tessellate-Studio/loom/issues/42',
     });
-    expect(calls[0].args).toEqual(['api', '-X', 'POST', 'repos/Tessellate-Studio/loom/issues', '--input', '-']);
-    expect(JSON.parse(calls[0].input)).toEqual({ title: 'T', body: 'B', labels: ['P2', 'feature'] });
+    expect(calls[0].args).toEqual([
+      'api',
+      '-X',
+      'POST',
+      'repos/Tessellate-Studio/loom/issues',
+      '--input',
+      '-',
+    ]);
+    expect(JSON.parse(calls[0].input)).toEqual({
+      title: 'T',
+      body: 'B',
+      labels: ['P2', 'feature'],
+    });
   });
 
   test('list calls read every page, so there is no truncated list to dedupe on', () => {
-    const { calls, run } = restRecorder([[/issues\?/, '{"number":1,"title":"a","state":"open","labels":[]}']]);
-    expect(makeGithub({ run }).listIssues('alate')).toEqual([
-      { number: 1, title: 'a', body: '', state: 'OPEN', labels: [], url: undefined },
+    const { calls, run } = restRecorder([
+      [/issues\?/, '{"number":1,"title":"a","state":"open","labels":[]}'],
     ]);
-    expect(calls[0].args).toEqual(expect.arrayContaining(['--paginate', 'repos/Tessellate-Studio/alate/issues?state=all&per_page=100']));
+    expect(makeGithub({ run }).listIssues('alate')).toEqual([
+      {
+        number: 1,
+        title: 'a',
+        body: '',
+        state: 'OPEN',
+        labels: [],
+        url: undefined,
+      },
+    ]);
+    expect(calls[0].args).toEqual(
+      expect.arrayContaining([
+        '--paginate',
+        'repos/Tessellate-Studio/alate/issues?state=all&per_page=100',
+      ])
+    );
   });
 
   test('close uses not-planned and there is no delete method at all', () => {
@@ -74,8 +97,24 @@ describe('gh wrapper', () => {
     const gh = makeGithub({ run });
     gh.closeIssue('loom', 7, { comment: 'why' });
     expect(calls.map(c => c.args)).toEqual([
-      ['api', '-X', 'POST', 'repos/Tessellate-Studio/loom/issues/7/comments', '--input', '-'],
-      ['api', '-X', 'PATCH', 'repos/Tessellate-Studio/loom/issues/7', '-f', 'state=closed', '-f', 'state_reason=not_planned'],
+      [
+        'api',
+        '-X',
+        'POST',
+        'repos/Tessellate-Studio/loom/issues/7/comments',
+        '--input',
+        '-',
+      ],
+      [
+        'api',
+        '-X',
+        'PATCH',
+        'repos/Tessellate-Studio/loom/issues/7',
+        '-f',
+        'state=closed',
+        '-f',
+        'state_reason=not_planned',
+      ],
     ]);
     expect(Object.keys(gh).filter(k => /delete/i.test(k))).toEqual([]);
   });

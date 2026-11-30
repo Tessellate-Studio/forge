@@ -196,7 +196,9 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
       const path = args.find(a => /^repos\//.test(a));
       for (const [re, answer] of routes) {
         if (re.test(path)) {
-          if (answer instanceof Error) throw answer;
+          if (answer instanceof Error) {
+            throw answer;
+          }
           return answer;
         }
       }
@@ -206,24 +208,45 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
   };
   // The issues endpoint serves a PR too; `pull_request` marks it.
   const pull = (labels, body = '') =>
-    JSON.stringify({ number: 12, state: 'open', labels: labels.map(name => ({ name })), body, pull_request: {} });
+    JSON.stringify({
+      number: 12,
+      state: 'open',
+      labels: labels.map(name => ({ name })),
+      body,
+      pull_request: {},
+    });
 
   it('takes the most urgent P from the PR and from the issues its body closes, in any repo', async () => {
     const run = fake([
       [/^repos\/o\/r\/issues\/12$/, pull([], 'Closes #3\nFixes o/loom#9')],
-      [/^repos\/o\/r\/issues\/3$/, JSON.stringify({ labels: [{ name: '🟡 P2' }] })],
-      [/^repos\/o\/loom\/issues\/9$/, JSON.stringify({ labels: [{ name: '🔴 P1' }] })],
+      [
+        /^repos\/o\/r\/issues\/3$/,
+        JSON.stringify({ labels: [{ name: '🟡 P2' }] }),
+      ],
+      [
+        /^repos\/o\/loom\/issues\/9$/,
+        JSON.stringify({ labels: [{ name: '🔴 P1' }] }),
+      ],
     ]);
     await expect(inheritedPriority('o/r', 12, run)).resolves.toBe('P1');
   });
 
   it('reads an issue number as an issue, in one call', async () => {
-    const run = fake([[/issues\/40$/, JSON.stringify({ number: 40, labels: [{ name: '🚨 P0' }], body: 'Closes #1' })]]);
+    const run = fake([
+      [
+        /issues\/40$/,
+        JSON.stringify({
+          number: 40,
+          labels: [{ name: '🚨 P0' }],
+          body: 'Closes #1',
+        }),
+      ],
+    ]);
     await expect(inheritedPriority('o/r', 40, run)).resolves.toBe('P0');
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('a closed issue that cannot be read keeps the PR\'s own priority', async () => {
+  it("a closed issue that cannot be read keeps the PR's own priority", async () => {
     const run = fake([
       [/^repos\/o\/r\/issues\/12$/, pull(['🔴 P1'], 'Closes #3')],
       [/^repos\/o\/r\/issues\/3$/, new Error('HTTP 404')],
@@ -234,9 +257,7 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
   it.each([['#12'], ['https://github.com/o/r/pull/12'], [12]])(
     'reads --verifies %s as PR 12, not as a branch name',
     async verifies => {
-      const run = fake([
-        [/^repos\/o\/r\/issues\/12$/, pull(['🔴 P1'])],
-      ]);
+      const run = fake([[/^repos\/o\/r\/issues\/12$/, pull(['🔴 P1'])]]);
       await expect(inheritedPriority('o/r', verifies, run)).resolves.toBe('P1');
     }
   );
@@ -246,10 +267,15 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
     await expect(inheritedPriority('o/r', 40, run)).resolves.toBe('P2');
   });
 
-  it('creates the test with the repo\'s live label names, read by REST', async () => {
+  it("creates the test with the repo's live label names, read by REST", async () => {
     const run = fake([
       [/issues\?/, '[]'],
-      [/labels\?per_page=100$/, ['device-test', 'needs-human', '🟡 P2'].map(name => JSON.stringify({ name, color: 'fff', description: '' })).join('\n')],
+      [
+        /labels\?per_page=100$/,
+        ['device-test', 'needs-human', '🟡 P2']
+          .map(name => JSON.stringify({ name, color: 'fff', description: '' }))
+          .join('\n'),
+      ],
       [/^repos\/o\/r\/issues$/, JSON.stringify({ number: 77, html_url: 'u' })],
     ]);
     const result = await enqueue({
@@ -259,7 +285,9 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
       run,
     });
     expect(result).toEqual({ action: 'create', number: 77 });
-    const create = run.mock.calls.find(([args]) => args.includes('repos/o/r/issues'));
+    const create = run.mock.calls.find(([args]) =>
+      args.includes('repos/o/r/issues')
+    );
     expect(create[0]).not.toContain('label');
   });
 });

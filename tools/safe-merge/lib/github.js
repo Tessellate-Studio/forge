@@ -8,11 +8,13 @@
 
 const rest = require('../../github-rest/lib/rest');
 
-
 /** The PR's checks as `{name, bucket}` rows, or why they could not be read. */
 async function readCi(gh, repo, pr) {
   try {
-    return { ok: true, checks: await rest.prChecks(rest.throwing(gh), repo, pr) };
+    return {
+      ok: true,
+      checks: await rest.prChecks(rest.throwing(gh), repo, pr),
+    };
   } catch (error) {
     return { ok: false, detail: rest.errorText(error) };
   }
