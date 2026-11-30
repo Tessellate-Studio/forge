@@ -60,6 +60,44 @@ artifact, **extend the one that exists — never build a parallel one.**
   (the device lock is `--device`, ADR-004), not a new claim format.
 - **Queues** are labelled issues with state in labels, per "Device-test
   queue". A new queue follows that shape.
+- **GitHub access from code** goes through `tools/github-rest/lib/rest.js`
+  ("GitHub from code: REST only", below). A tool that needs a new call adds
+  it there.
+
+### GitHub from code: REST only — [enforced]
+
+`gh pr …`, `gh issue …`, `gh label …`, `gh repo view`, `gh search` and
+`gh release list` go through GitHub's **GraphQL** API. A Claude Code cloud
+session refuses GraphQL (`HTTP 403: GitHub GraphQL is not available`), so a
+tool that runs one works on the laptop and fails in the cloud. `gh api` on a
+REST path works in both. *(forge#218, 2026-11-27: `dtq enqueue` died on
+`gh label list`, so alate#2148 was filed by hand; the merge scripts could not
+run, so alate#2147 was merged with a raw REST call.)* `gh auth status` fails
+in the cloud too: its token is a placeholder the proxy swaps on the wire, so
+readiness is a real call, `gh api rate_limit` (forge#202).
+
+- **Code** (hooks, tools, skill scripts, standards-cli): every GitHub call is
+  an operation in `tools/github-rest/lib/rest.js`, run through the caller's
+  own `gh` runner. `tools/github-rest/__tests__/porcelain-guard.test.js`
+  fails CI on a porcelain call anywhere in that code.
+- **Commands an agent types in a cloud session** use the REST form:
+
+| Porcelain (GraphQL) | REST (works everywhere) |
+|---|---|
+| `gh pr view N -R R --json …` | `gh api repos/R/pulls/N` |
+| `gh pr checks N -R R` | `node tools/checks-gate/cli.js --repo R --pr N` (or `gh api repos/R/commits/refs/pull/N/head/check-runs`) |
+| `gh pr merge N -R R --squash` | `gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash` |
+| `gh pr create …` | `gh api repos/R/pulls -f title=… -f head=… -f base=… -f body=… -F draft=true` |
+| `gh pr ready N` | `gh api -X POST repos/R/pulls/N/ccr/ready_for_review` (cloud route) |
+| `gh pr edit N --add-label device-unverified` · `gh issue edit` | `gh api -X POST repos/R/issues/N/labels -f 'labels[]=device-unverified'` |
+| `gh pr comment N` · `gh issue comment N` | `gh api repos/R/issues/N/comments -f body=…` |
+| `gh issue create …` | `gh api repos/R/issues -f title=… -f body=… -f 'labels[]=device-test'` |
+| `gh issue list -l device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open" --jq '.[] \| select(.pull_request \| not)'` |
+| `gh issue close N --reason …` | `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` |
+| `gh label list` · `create` · `edit` · `delete` | `gh api --paginate repos/R/labels` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
+
+Skill text still names porcelain commands in places; on the laptop they work.
+In a cloud session, read each through this table.
 
 The litmus device lock (retired 2026-09-25) is the example: a second claim
 format in a second place, doing a job the existing claim did with one field.
@@ -233,7 +271,9 @@ merely stale — it is unrunnable.
 pipe.** `gh pr checks N --watch | tail` reports tail's exit code, not the
 checks', so `&& gh pr merge` fires even when a check failed. Same trap:
 `npm audit | tail; echo $?`. Correct shape:
-`node …/checks-gate/cli.js --repo R --pr N && gh pr merge N --squash`. (Precedent:
+`node …/checks-gate/cli.js --repo R --pr N && gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash`
+(the REST merge: `gh pr merge` fails in a cloud session, "GitHub from code:
+REST only"). (Precedent:
 2026-07-25, forge PR #22 merged past a red Security Scan exactly this way.)
 
 **Gate on `checks-gate`, not on `gh pr checks --watch`.** `--watch`'s exit code
