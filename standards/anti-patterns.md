@@ -459,8 +459,10 @@ gh pr list --state open --json number,headRefName,files \
 - **Treat a contended anchor as a shared resource.** Append-only lists where everyone
   inserts at the same point, and any hand-assigned sequential id, are claimed by
   whoever merges first — verify your claim is still free at *merge* time, not author
-  time. Better: key such rows by date (`2026-07-26a`), so two sessions on different
-  days cannot collide at all.
+  time. Better: key such rows so no branch has to count: the date plus three random
+  characters (`2026-12-01-k7q`). A date plus "the next free letter" (`2026-07-26a`)
+  is still a counter: it only separates different days, and same-day letters
+  collided five times in November 2026 (alate ADR 021).
 - **Scan for duplicate work, not just conflicting edits.** Before starting, read the
   open PR titles and branch names for your *intent*, not only the paths you expect to
   touch — `gh pr list --state open --json number,title,headRefName`. Two sessions
