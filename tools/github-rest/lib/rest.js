@@ -137,17 +137,16 @@ const STATUS_BUCKET = {
   error: 'fail',
 };
 
-/** Newest run per check name: a re-run replaces the run before it, as in gh. */
+/**
+ * Newest run per check name: a re-run replaces the run before it, as in gh.
+ * Newest by id, which grows with time: a queued run has no start time yet,
+ * and ordering by start time let an old failure outrank it.
+ */
 function newestByName(runs) {
   const newest = new Map();
   for (const r of runs) {
     const seen = newest.get(r.name);
-    const later =
-      !seen ||
-      String(r.started_at || '') > String(seen.started_at || '') ||
-      (String(r.started_at || '') === String(seen.started_at || '') &&
-        (r.id || 0) > (seen.id || 0));
-    if (later) {
+    if (!seen || (r.id || 0) > (seen.id || 0)) {
       newest.set(r.name, r);
     }
   }
@@ -169,7 +168,7 @@ function prChecks(run, repo, pr) {
     '--paginate',
     `${ref}/check-runs?per_page=100`,
     '--jq',
-    '.check_runs[] | {id, name, status, conclusion, started_at}',
+    '.check_runs[] | {id, name, status, conclusion}',
   ]);
   const statusRead = run(['api', `${ref}/status`]);
   return both(runsRead, statusRead, (runsOut, statusOut) => {

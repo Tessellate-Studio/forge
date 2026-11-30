@@ -159,6 +159,18 @@ describe('prChecks gives the rows `gh pr checks --json name,bucket` gave', () =>
     expect(rows).toEqual([{ name: 'ci', bucket: 'pass' }]);
   });
 
+  it('a queued re-run (no start time yet) is still the newest, by id', () => {
+    const rows = rest.prChecks(
+      run([
+        { name: 'ci', status: 'completed', conclusion: 'failure', started_at: '2026-01-01T00:00:00Z', id: 10 },
+        { name: 'ci', status: 'queued', conclusion: null, started_at: null, id: 11 },
+      ]),
+      'o/r',
+      1
+    );
+    expect(rows).toEqual([{ name: 'ci', bucket: 'pending' }]);
+  });
+
   it('adds commit statuses (an app that posts a status, not a check run)', () => {
     const rows = rest.prChecks(
       run(
