@@ -117,7 +117,7 @@ If none are present, the issue is **deferred-without-source**. **Verdict:** Arti
 
 ## Stale file:line citations
 
-Run the algorithm below over each open issue body. A confirmed drift is fixed by **editing the body in place** (`gh issue edit N -R <repo> --body-file <file>`; GitHub keeps the edit history), plus **one** comment naming the old → new citation, so the change is visible to anyone watching the issue. This is the one body edit a cron run makes on its own: it changes no state, only a pointer. Read the body fresh right before editing, and change only the citation, so a human's concurrent edit isn't overwritten.
+Run the algorithm below over each open issue body. A confirmed drift is fixed by **editing the body in place** (`gh api -X PATCH repos/<repo>/issues/N -F body=@<file>`; GitHub keeps the edit history), plus **one** comment naming the old → new citation, so the change is visible to anyone watching the issue. This is the one body edit a cron run makes on its own: it changes no state, only a pointer. Read the body fresh right before editing, and change only the citation, so a human's concurrent edit isn't overwritten.
 
 **Symptom:** an issue cites a path like `mobile/src/screens/FitResultScreen.tsx:1055`, but the file has been refactored — the line number no longer points at the symbol the surrounding text implies.
 
@@ -201,7 +201,7 @@ select prosrc from pg_proc where proname = '<function>';
 # Registered CI runners / infra by name — job history answers "is it alive"
 # even when the org endpoint 403s.
 gh api repos/<org>/<repo>/actions/runs/<id>/jobs --jq '.jobs[]|"\(.name) \(.runner_name)"'
-gh repo list <org> --limit 30 --json name   # does the cited repo exist at all?
+gh api repos/<org>/<repo> --jq .full_name   # does the cited repo exist at all? (404 = no)
 ```
 
 **Where the claim lives:** the body's "Done when" / `**Verify:**` block and any "what's left". On a cron run, the probe output goes in a comment and "Done when" is narrowed in the body; closing waits for a manual run.

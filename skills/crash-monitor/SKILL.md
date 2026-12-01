@@ -78,7 +78,7 @@ Scan open GitHub Issues across ALL repos in scope, not just the ones with Sentry
 
 For each repo:
 
-1. `gh issue list -R <github-repo> --state open --json number,title,body,labels,createdAt,url`
+1. `gh api -X GET --paginate repos/<github-repo>/issues -f state=open -f per_page=100 --jq '.[] | select(.pull_request | not) | {number, title, body, labels: [.labels[].name], created_at, html_url}'`
 2. Filter to actionable issues:
    - **Include:** labeled `bug`, `build-failure`, `crash-monitor`, `auto-generated`, or **unlabeled** (newly filed)
    - **Skip:** labeled `needs-input`, `wont-fix`, `discussion`, `enhancement`, `planned`
@@ -149,8 +149,8 @@ The run is unattended. "Ask the user" is not a finding or a disposition; the onl
 ## Step 3: Check for duplicates
 
 ```
-gh issue list -R Tessellate-Studio/litmus --search "[crash-monitor] {short error}" --json title,state
-gh pr list -R <github-repo> --search "{issue-id-or-title}" --state all
+gh api -X GET search/issues -f q='repo:Tessellate-Studio/litmus is:issue in:title "[crash-monitor] {short error}"' --jq '.items[] | {title, state}'
+gh api -X GET search/issues -f q='repo:<github-repo> is:pr {issue-id-or-title}' --jq '.items[] | {number, title, state}'
 ```
 
 Skip if a matching open OR merged PR, or an open issue, already exists. For GitHub Issues already fixed by a merged PR, close the issue with a comment linking to it.
@@ -260,9 +260,10 @@ When the crash came from an existing GitHub issue that has **no** P label,
 add the same label to it. An issue that already carries one keeps it: a human
 set it, and this skill doesn't overrule a human's priority.
 
-**A missing label fails the whole `gh issue create`.** 4c and revert issues go
+**A missing label breaks the filing:** `gh issue create` refuses it, and the <!-- porcelain-ok: names the refused form -->
+REST create mints a stray label with that name. 4c and revert issues go
 to `Tessellate-Studio/litmus`, which had no P labels on 2026-09-19. Check
-`gh label list -R <repo> -L 200` before filing into a repo; missing → run
+`gh api --paginate repos/<repo>/labels --jq '.[].name'` before filing into a repo; missing → run
 `node "${CLAUDE_PLUGIN_ROOT}/tools/labels/bootstrap.js" --repo <repo>`. If that
 isn't possible, file with `needs-triage` instead and name the intended P in the
 body. Never skip the filing over a label (`standards/workflows.md` → "Filing an
@@ -312,7 +313,7 @@ Labels: `crash-monitor`, `auto-generated`.
    freshly opened PR's checks are still running, which it refuses. Any exit
    but `0` → leave the PR open and report the `RESULT:` line. On `0`, run the
    confidence command above. It refuses if anything is unverified, merges on
-   `0`, and writes the auto-ship-log row itself. Never `gh pr merge --auto` — on these repos that merges instantly,
+   `0`, and writes the auto-ship-log row itself. Never `gh pr merge --auto` — on these repos that merges instantly, <!-- porcelain-ok: a prohibition -->
    before CI has run, with a success message identical to the case where it
    genuinely waited (`${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Merge
    on green").
@@ -411,7 +412,7 @@ If nothing was actioned: `"No real issues — quiet day"`.
 - NEVER silence an error by wrapping it in try/catch without fixing the cause
 - NEVER disable or remove functionality as a "fix" for a config issue
 - NEVER commit secrets, env values, or API keys
-- NEVER merge by any route other than the confidence command — no `gh pr merge`, no `--auto`, no exceptions. A gate you can step around is not a gate
+- NEVER merge by any route other than the confidence command — no `gh pr merge`, no `--auto`, no exceptions. A gate you can step around is not a gate <!-- porcelain-ok: a prohibition -->
 - If a fix could break other things, route to 4b and explain
 - Always run tests before opening a PR
 - Keep the TLDR genuinely simple — assume the reader is not a developer

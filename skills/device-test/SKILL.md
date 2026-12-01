@@ -254,9 +254,10 @@ untested for no stated reason.
    - **Without `--paginate` you get only the first 100**, and the ones you
      lose are the newest — exactly what a drain needs. `queue-lib.js` already
      paginates; it is hand-rolled `gh api` calls inside a session that forget.
-   - **`gh api`, not `gh issue list --json`** — the latter fails outright on
+   - **`gh api`, not `gh issue list --json`** — the latter fails outright on <!-- porcelain-ok: names the refused form -->
      gh 2.98.0 ("invalid character '{' after object key") for every field
-     combination, taking the whole fetch down.
+     combination, taking the whole fetch down, and a cloud session refuses
+     it in any case (GraphQL, forge#220).
    - **An empty response is not an empty queue.** `gh` can return nothing
      without failing; reading that as `[]` printed `alate  nothing pending`
      while alate held 17 open tests (2026-09-09). `queue-lib.parseGh` refuses
@@ -351,7 +352,7 @@ untested for no stated reason.
 Classify every open test by its labels first, then (for the rest) by Steps:
 
 - **Labelled `failed`** — a previous drain filed this one. It is open work,
-  so it gets re-checked every drain: read the bug it links (`gh issue view`).
+  so it gets re-checked every drain: read the bug it links (`gh api repos/<repo>/issues/<bug>`).
   **Bug closed** → re-run the test now; if it passes, remove `failed` and
   close the test `completed`, which is the only thing that actually retires a
   failure. **Bug still open** → check whether its recorded `task_id` chip is
@@ -638,8 +639,8 @@ For each OPEN item on the current app:
    not a pass; the issue stays open with the unticked boxes saying what is
    left) → close it as completed:
    ```bash
-   gh issue close <n> -R Tessellate-Studio/<repo> --reason completed \
-     --comment "<what ran, on which build, and what you saw>"
+   gh api repos/Tessellate-Studio/<repo>/issues/<n>/comments -f body="<what ran, on which build, and what you saw>"
+   gh api -X PATCH repos/Tessellate-Studio/<repo>/issues/<n> -f state=closed -f state_reason=completed
    ```
    Nothing to minimize: a closed issue is already out of the default view,
    which is what the minimize dance existed to fake.
@@ -658,7 +659,7 @@ For each OPEN item on the current app:
    next". The `device-test` issue itself stays **outside** the P scheme — no
    P label on a test, ever; roadmap-pulse excludes that queue:
    ```bash
-   gh issue edit <n> -R Tessellate-Studio/<repo> --add-label "$(forge-label failed --repo <repo> 2>/dev/null || echo failed)"
+   gh api repos/Tessellate-Studio/<repo>/issues/<n>/labels -f "labels[]=$(forge-label failed --repo <repo> 2>/dev/null || echo failed)"
    ```
    **A failure is open work, not a closed run.** The test is retired only when
    a later drain re-runs it after the fix lands and it passes — which is why

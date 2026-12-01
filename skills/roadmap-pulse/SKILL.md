@@ -87,35 +87,48 @@ BACKLOG file's entries: it has no file mode any more.
 
 ### The inventory
 
-One call per list, **`-L` on every one** — `gh issue list` defaults to 30
-results, which would silently drop half of alate:
+Every read is `gh api` on a REST path (forge#220: `gh issue list` and <!-- porcelain-ok: names the refused form -->
+`gh api graphql` go through GraphQL, which a cloud session refuses). <!-- porcelain-ok: names the refused form -->
+The issues endpoint serves pull requests too; drop those:
 
 ```bash
-gh issue list -R <repo> --state open -L 1000 \
-  --json number,title,body,labels,createdAt,updatedAt,url,issueType,parent,subIssuesSummary,blockedBy,blocking,closedByPullRequestsReferences
-gh issue list -R <repo> --state closed -L 300 --search "closed:>=<lastRunDate>" \
-  --json number,title,stateReason,closedAt,closedByPullRequestsReferences,labels
-gh pr list    -R <repo> --state open -L 200 --label "$(forge-label decision --repo <repo> 2>/dev/null || echo decision)" --json number,title,createdAt,isDraft,url
+# Open issues, every page
+gh api -X GET --paginate "repos/<repo>/issues" -f state=open -f per_page=100 \
+  --jq '.[] | select(.pull_request | not)'
+# Closed since the last run (search caps at 1000; a pulse window never nears it)
+gh api -X GET search/issues -f q="repo:<repo> is:issue is:closed closed:>=<lastRunDate>" -f per_page=100 \
+  --jq '.items[] | {number, title, state_reason, closed_at, labels}'
+# Open decision PRs (the issues endpoint marks a PR's draft state too)
+gh api -X GET --paginate "repos/<repo>/issues" -f state=open -f per_page=100 \
+  -f labels="$(forge-label decision --repo <repo> 2>/dev/null || echo decision)" \
+  --jq '.[] | select(.pull_request) | {number, title, created_at, draft, html_url}'
 ```
+
+The rest of this skill reads the GraphQL names; each comes from the REST
+object as follows:
+
+| Name used below | From the REST issue |
+|---|---|
+| `issueType` | `.type.name` |
+| `parent` | `.parent_issue_url` |
+| `subIssuesSummary` | `.sub_issues_summary` |
+| `blockedBy.totalCount` / `blocking.totalCount` | `.issue_dependencies_summary.total_blocked_by` / `.total_blocking` |
+| `blockedBy` / `blocking` nodes | `gh api repos/<repo>/issues/N/dependencies/blocked_by` (or `/blocking`), only for issues whose count is above 0 |
+| `closedByPullRequestsReferences` | the timeline, `gh api --paginate repos/<repo>/issues/N/timeline`: a `cross-referenced` event from a merged PR, or a `closed` event with a `commit_id` |
 
 - **Cross-check the count, and fail the run on a mismatch.** A partial list is
   the one failure this design cannot see from inside:
   ```bash
-  gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){issues(states:OPEN){totalCount}}}' \
-    -f o=<owner> -f n=<repo> --jq .data.repository.issues.totalCount
+  gh api -X GET search/issues -f q="repo:<repo> is:issue is:open" --jq .total_count
   ```
   If it differs from the length of the open list, stop and report both
   numbers. Don't score a list you know is short.
 - **An empty response is not an empty repo.** `gh` can print nothing without
   failing. Treat an empty body as an error unless the count query above says 0.
-- If `gh issue list --json` itself errors (the device-test drain recorded
-  this on gh 2.98.0; it worked when probed on 2026-09-19), fall back to
-  `gh api "repos/<repo>/issues?state=open&per_page=100" --paginate` and drop
-  entries that carry `pull_request`.
 - **Out of scope:** every issue labelled `device-test` (a separate queue with
   its own drain, `forge:device-test`).
 - Comments are fetched only for the issues the honesty pass inspects
-  (`gh issue view N -R <repo> --json comments`), not for all of them.
+  (`gh api --paginate repos/<repo>/issues/N/comments`), not for all of them.
 
 **What each open issue is**, for everything below: `title` is the issue title;
 `description` is the body's `### What` section, else the first 500 characters
@@ -219,7 +232,7 @@ For each open item, scan for state claims and verify each against the source of 
 
 | Failure mode | Check | Cron action | Manual-run action |
 |---|---|---|---|
-| **Already-shipped-but-still-open** | `closedByPullRequestsReferences` holds a merged PR while the issue is open; the timeline (`gh api repos/<r>/issues/N/timeline`) has a `cross-referenced` merged PR; or `git log origin/<default> --grep "<distinctive phrase>"` finds the squash merge | **One** evidence comment with the hidden marker `<!-- pulse:suspect-shipped -->`, edited on later runs, never re-posted. Listed in the Artifact under "close these?". **Never closes** | Owner confirms → `gh issue close N --reason completed --comment "<SHA, branch --contains proof>"` |
+| **Already-shipped-but-still-open** | `closedByPullRequestsReferences` holds a merged PR while the issue is open; the timeline (`gh api repos/<r>/issues/N/timeline`) has a `cross-referenced` merged PR; or `git log origin/<default> --grep "<distinctive phrase>"` finds the squash merge | **One** evidence comment with the hidden marker `<!-- pulse:suspect-shipped -->`, edited on later runs, never re-posted. Listed in the Artifact under "close these?". **Never closes** | Owner confirms → comment `<SHA, branch --contains proof>`, then close with `state_reason=completed` (`references/rewrite-patterns.md` → "Close with a reason") |
 | **Shipped-from-orphan-branch** | Closed `completed` since the last run, with no merged PR in its timeline and no default-branch SHA cited | Comment + Artifact flag | Reopen with a history note |
 | **Deferred-without-source** | Open `P3` or `on hold` whose body has no *because* / link / decision doc / `Deferred until:` trigger | Artifact flag | Add the rationale to the body |
 | **Stale file:line citations** | Same algorithm, run over the issue body | **Edit the body in place** (GitHub keeps the edit history) + one comment naming old → new | Same |
@@ -290,7 +303,8 @@ Full detection, confirmation and persistence rules in [`references/dependency-in
 3. **Ask the user to confirm or reject** — one clustered table, not 10
    separate questions.
 4. **Persist confirmed dependencies (manual runs only):**
-   `gh issue edit <dependent> -R <repo> --add-blocked-by <blocker-url>`.
+   `gh api -X POST repos/<repo>/issues/<dependent>/dependencies/blocked_by -F issue_id=<blocker's id>`
+   (the blocker's `.id`, not its number: see `references/dependency-inference.md`).
 5. **Rejected** suggestions go in `rejectedDependencies` in
    `.roadmap-pulse-state.json` with a 4-week cooldown.
 
@@ -416,7 +430,7 @@ Everything built here ships to **test/preview** (OTA to the `preview` channel), 
    path. It skips the one-file and declaration checks, which cannot describe
    a feature, and prints them as `skipped`. Exit `10` → leave the PR open for
    the user with the printed reasons; do not retry another way. **Never
-   `--auto`, and never a bare `gh pr merge`** — this runs unattended and is
+   `--auto`, and never a bare `gh pr merge`** — this runs unattended and is <!-- porcelain-ok: a prohibition -->
    the largest blast radius in the system (forge#86). See
    `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Merge on green".
 6. **Close the loop.** Nothing to edit — the merge closes the issue through

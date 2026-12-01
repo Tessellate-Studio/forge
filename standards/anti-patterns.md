@@ -415,8 +415,10 @@ file. (Work items are no longer a shared file: each is its own issue, so claim i
 with `wip claim` instead. See `workflows.md` → "Work items are GitHub issues".)
 
 ```bash
-gh pr list --state open --json number,headRefName,files \
-  --jq '.[] | select(any(.files[]; .path=="memory/project_regression_log.md")) | "#\(.number) \(.headRefName)"'
+for n in $(gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100' --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files?per_page=100" --jq '.[].filename' \
+    | grep -qx memory/project_regression_log.md && echo "#$n"
+done
 ```
 
 - **Commit boundaries follow the logical change, not the file type.** This is
@@ -465,7 +467,7 @@ gh pr list --state open --json number,headRefName,files \
   collided five times in November 2026 (alate ADR 021).
 - **Scan for duplicate work, not just conflicting edits.** Before starting, read the
   open PR titles and branch names for your *intent*, not only the paths you expect to
-  touch — `gh pr list --state open --json number,title,headRefName`. Two sessions
+  touch — `gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100' --jq '.[] | "#\(.number) \(.head.ref) \(.title)"'`. Two sessions
   independently making the same change is worse than a conflict: a conflict merges,
   a duplicate throws a whole branch away, and neither session can see it until both
   already have work in flight. When dispatching parallel sessions yourself, name one

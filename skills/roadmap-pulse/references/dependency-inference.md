@@ -77,10 +77,11 @@ For each user rejection: log it to `<repo-root>/.roadmap-pulse-state.json` with 
 **Manual runs only.** A confirmed dependency becomes a native link on the dependent issue:
 
 ```bash
-gh issue edit <dependent-number> -R <owner>/<dependent-repo> --add-blocked-by <blocker-issue-url>
+BLOCKER_ID=$(gh api repos/<owner>/<blocker-repo>/issues/<blocker-number> --jq .id)
+gh api -X POST repos/<owner>/<dependent-repo>/issues/<dependent-number>/dependencies/blocked_by -F issue_id="$BLOCKER_ID"
 ```
 
-Use the blocker's full URL so cross-repo links resolve. That is the whole record: no body line, no marker, no comment. The next run reads it back from `blockedBy`.
+The blocker is named by its issue **id** (not its number), so a cross-repo link resolves. That is the whole record: no body line, no marker, no comment. The next run reads it back from `gh api repos/<owner>/<dependent-repo>/issues/<dependent-number>/dependencies/blocked_by`.
 
 **Cron runs persist nothing to issues.** There is no user to confirm, and a write that nobody asked for is exactly what the unattended-run guardrail forbids. High-confidence suggestions go in the Artifact's **"Needs confirmation"** section (`digest-format.md`), with the content match that triggered each. Medium-confidence ones go there too, below a divider. The `**Suggested dependency:**` marker is not used for issues: it needed a file to live in.
 
