@@ -393,3 +393,32 @@ describe('readStart — the first step both merge routes share', () => {
     expect(fail.mergedHere).toBe(false);
   });
 });
+
+describe('--dry-run: every gate, then stop (a shadow next to another route)', () => {
+  it('runs every gate and the head re-read, then stops before the merge call', async () => {
+    const { deps, calls } = world({
+      preMerge: [{ name: 'log keys', run: ['node', 'x.mjs', '{pr}'] }],
+    });
+    const out = await mergePr({ repo: 'o/r', pr: '7', ...deps, dryRun: true });
+    expect(out.line).toBe('RESULT: WOULD MERGE — abc123');
+    expect(out.code).toBe(0);
+    expect(out.mergedHere).toBe(false);
+    expect(calls).toEqual([
+      'view',
+      'load:master',
+      'gate:abc123',
+      'device',
+      'check:log keys',
+      'view',
+    ]);
+  });
+
+  it('still refuses what a real run would refuse', async () => {
+    const { deps } = world({
+      runCheck: () => ({ code: 1, output: 'clash' }),
+      preMerge: [{ name: 'k', run: ['x'] }],
+    });
+    const out = await mergePr({ repo: 'o/r', pr: '7', ...deps, dryRun: true });
+    expect(out.result).toBe(RESULT.REFUSED);
+  });
+});

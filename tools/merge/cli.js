@@ -28,9 +28,10 @@ pre-merge checks, merge by REST, and confirm from the PR's state.
   --repo   <owner/name>          required
   --pr     <number>              required
   --method squash|merge|rebase   default squash
+  --dry-run                      every gate, then stop: RESULT: WOULD MERGE <sha>
 
 Run from the repo's checkout (its .forge/merge.json lists the pre-merge checks).
-Exit: 0 merged · 10 checks red · 11 no checks · 12 timed out · 13 refused ·
+Exit: 0 merged (or would merge) · 10 checks red · 11 no checks · 12 timed out · 13 refused ·
 14 closed · 1 unknown · 2 usage. One RESULT line on stdout; progress on stderr.`;
 
 // The shared runner: a timeout, and a read retried on a network blip
@@ -44,6 +45,8 @@ function parseArgs(argv) {
     const flag = argv[i];
     if (flag === '--help' || flag === '-h') {
       options.help = true;
+    } else if (flag === '--dry-run') {
+      options.dryRun = true;
     } else if (['--repo', '--pr', '--method'].includes(flag)) {
       options[flag.slice(2)] = argv[i + 1];
       i += 1;
@@ -220,6 +223,7 @@ async function main() {
     merge: sha => rest.prMerge(gh, repo, pr, { method, sha }),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     log: line => process.stderr.write(`${line}\n`),
+    dryRun: Boolean(options.dryRun),
   });
   process.stdout.write(`${out.line}\n`);
   if (out.detail) {

@@ -28,6 +28,7 @@ const { EXIT: GATE } = require('../../checks-gate/lib/gate');
 
 const RESULT = {
   MERGED: 'MERGED',
+  WOULD_MERGE: 'WOULD MERGE',
   CLOSED: 'CLOSED',
   CHECKS_RED: 'CHECKS RED',
   NO_CHECKS: 'NO CHECKS',
@@ -38,6 +39,7 @@ const RESULT = {
 
 const EXIT = {
   MERGED: 0,
+  WOULD_MERGE: 0,
   UNKNOWN: 1,
   USAGE: 2,
   // checks-gate's own codes, so a red gate reads the same from either tool.
@@ -177,6 +179,7 @@ async function mergePr({
   sleep,
   settleMs = 3000,
   log = () => {},
+  dryRun = false,
 }) {
   const label = `${repo}#${pr}`;
   const opened = await readStart(prView, label);
@@ -252,6 +255,7 @@ async function mergePr({
     merge,
     sleep,
     settleMs,
+    dryRun,
   });
 }
 
@@ -270,6 +274,7 @@ async function pinnedMerge({
   merge,
   sleep,
   settleMs = 3000,
+  dryRun = false,
 }) {
   const label = `${repo}#${pr}`;
   const view = readPr(prView, label);
@@ -291,6 +296,11 @@ async function pinnedMerge({
       'REFUSED',
       `the head moved from ${sha} to ${head.headRefOid} after the checks; run again`
     );
+  }
+  // Every gate has answered: a dry run (a shadow next to another route,
+  // alate#2175) stops here, at the one step that changes anything.
+  if (dryRun) {
+    return done('WOULD_MERGE', sha);
   }
   let mergeError = '';
   try {

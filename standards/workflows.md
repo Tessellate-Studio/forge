@@ -285,7 +285,9 @@ exit refuses; the checks run from the checkout, so it must match the
 base exactly, or the run stops before the CI wait);
 merges by REST pinned to that head; and reads the PR's state back. It prints
 one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
-12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. Per-repo merge
+12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. `--dry-run` runs every gate and stops before
+the merge call (`RESULT: WOULD MERGE — <sha>`, exit 0): the shadow run next to
+the route it replaces. Per-repo merge
 scripts (alate's `merge-on-green.sh`) are retired through it: shadow 3 merges, then remove.
 
 **`gh pr merge --auto` is banned outright**, and this paragraph used to <!-- porcelain-ok: prohibition -->
