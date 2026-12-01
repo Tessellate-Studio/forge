@@ -163,8 +163,41 @@ async function fetchVerification(repoSlug, pr) {
   }
 }
 
+/**
+ * What to tell someone whose merge an open device test refuses (forge#104).
+ * One text for every gate that asks (the merge-gate hook, forge-merge), so
+ * the steps cannot drift apart. The label's name, colour and description
+ * come from the registry, so the create step cannot mint a drifted copy.
+ */
+function deviceRefusal({ detail, repo, pr }) {
+  const label = require(path.join(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'tools',
+    'labels',
+    'lib',
+    'labels.js'
+  )).labelSpec(UNVERIFIED_LABEL);
+  return [
+    `Refused: ${detail} — nobody has seen this change pass on a device yet (forge#104).`,
+    '\n\nEither:',
+    '\n  1. Run the test first (/forge:device-test), close it `completed` when it passes, then merge; or',
+    '\n  2. Merge before a device pass ON PURPOSE, and say so on the PR, where it stays:',
+    // REST, not `gh label create` / `gh pr edit`: those go through GraphQL,
+    // which a cloud session refuses (forge#218).
+    `\n     gh api -X POST repos/${repo}/labels -f name='${label.name}' -f color='${label.color}' -f description='${label.description}' || true`,
+    `\n     gh api -X POST repos/${repo}/issues/${pr}/labels -f 'labels[]=${label.name}'`,
+    '\n\nShipping first is often right — an OTA-delivered change can only be tested once it ships.',
+    ' What this changes is that it is no longer silent. Do not add the label just to get past this',
+    ' gate: if the change has not been thought about, ask the user.',
+  ].join('');
+}
+
 module.exports = {
   UNVERIFIED_LABEL,
+  deviceRefusal,
   trackedRepo,
   deviceVerification,
   fetchVerification,

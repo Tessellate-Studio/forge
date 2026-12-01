@@ -69,6 +69,8 @@ function pullShape(p) {
     headRefName: p.head && p.head.ref,
     baseRefName: p.base && p.base.ref,
     mergeable: p.mergeable,
+    mergeableState: p.mergeable_state,
+    mergeCommit: p.merge_commit_sha,
     url: p.html_url,
   };
 }
@@ -158,11 +160,13 @@ function newestByName(runs) {
 /**
  * The PR's checks as `gh pr checks --json name,bucket` gave them: check runs
  * on the PR's head plus commit statuses (an app that posts a status, not a
- * run). Read off `refs/pull/<n>/head`, so no separate head read is needed.
+ * run). Read off `refs/pull/<n>/head`, so no separate head read is needed;
+ * with `sha`, off that commit instead (forge-merge: the commit it will merge,
+ * since GitHub moves the pull ref a moment after a push).
  * Throws when either read fails: the caller decides what unknown means.
  */
-function prChecks(run, repo, pr) {
-  const ref = `repos/${repo}/commits/refs/pull/${pr}/head`;
+function prChecks(run, repo, pr, sha) {
+  const ref = `repos/${repo}/commits/${sha || `refs/pull/${pr}/head`}`;
   // Both reads start before either is awaited: with an async runner they
   // overlap, which matters to checks-gate's polling loop.
   const runsRead = run([

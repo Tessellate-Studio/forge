@@ -73,6 +73,8 @@ describe('prView', () => {
     head: { sha: 'abc123', ref: 'fix/it' },
     base: { ref: 'master' },
     mergeable: true,
+    mergeable_state: 'clean',
+    merge_commit_sha: 'm99',
     html_url: 'https://github.com/o/r/pull/12',
   };
 
@@ -89,6 +91,8 @@ describe('prView', () => {
       headRefName: 'fix/it',
       baseRefName: 'master',
       mergeable: true,
+      mergeableState: 'clean',
+      mergeCommit: 'm99',
       url: 'https://github.com/o/r/pull/12',
     });
   });
@@ -137,6 +141,19 @@ describe('prChecks gives the rows `gh pr checks --json name,bucket` gave', () =>
         'repos/o/r/commits/refs/pull/9/head/check-runs?per_page=100',
       ])
     );
+  });
+
+  it('with a sha, reads that commit instead: the pull ref lags a push (forge-merge pins it)', () => {
+    const sha = 'a'.repeat(40);
+    const r = run([]);
+    rest.prChecks(r, 'o/r', 9, sha);
+    const paths = r.calls.map(call =>
+      call.args.find(arg => arg.startsWith('repos/'))
+    );
+    expect(paths).toEqual([
+      `repos/o/r/commits/${sha}/check-runs?per_page=100`,
+      `repos/o/r/commits/${sha}/status`,
+    ]);
   });
 
   it.each([

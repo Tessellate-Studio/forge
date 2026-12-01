@@ -251,8 +251,8 @@ owner question, not decided here.
 exactly two, and the `[enforced]` hook below refuses everything else:
 
 ```bash
-# A merge you were asked for:
-node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh api -X PUT repos/<owner/name>/pulls/<n>/merge -f merge_method=squash
+# A merge you were asked for: forge-merge (below), from the repo's checkout.
+node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
 
 # An automated merge (crash-monitor, status-check, security-sweep, roadmap-pulse).
 # safe-merge does NOT wait: it reads CI once, and a check still running refuses
@@ -266,6 +266,27 @@ node "${CLAUDE_PLUGIN_ROOT}/tools/safe-merge/cli.js" --repo <owner/name> --pr <n
 # the one-file and declaration checks (forge#86). Every source sends sync,
 # persistence and migration paths to a human (forge#87).
 ```
+
+**`forge-merge` (forge#222) is the one command for a merge you were asked
+for, in every repo.** Run it from the repo's checkout:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
+```
+
+In order, it: refuses a draft (marking it ready is the owner's call); waits
+for CI through checks-gate, on the exact head commit it will merge; asks the
+device-test queue (the hook cannot see a merge made inside a script, so the
+script asks); runs the repo's own pre-merge checks from `.forge/merge.json`
+**as the base branch has it**, so a PR cannot drop its own checks
+(`{"preMerge": [{"name": "...", "run": ["node", "scripts/x.mjs", "{pr}"]}]}`,
+no shell, `{pr}` is the PR number and `{sha}` the head commit; any non-zero
+exit refuses; the checks run from the checkout, so it must match the
+base exactly, or the run stops before the CI wait);
+merges by REST pinned to that head; and reads the PR's state back. It prints
+one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
+12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. Per-repo merge
+scripts (alate's `merge-on-green.sh`) are retired through it: shadow 3 merges, then remove.
 
 **`gh pr merge --auto` is banned outright**, and this paragraph used to <!-- porcelain-ok: prohibition -->
 recommend it — "arm it at PR-open, don't babysit it". That advice was wrong and

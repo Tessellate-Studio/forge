@@ -45,8 +45,8 @@ when not.
 - **Verify:** `gh api repos/<owner>/<repo>/pulls/<n> --jq '{state, merged, draft, mergeable_state, auto_merge}'`,
   and the checks with `node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner>/<repo> --pr <n>`
 - **Auto-act:** follow `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` →
-  "Merge on green" exactly: always the gated merge that section gives (checks-gate,
-  then the REST merge), never through a pipe. A `RESULT: NO CHECKS` or `TIMED OUT` is not red:
+  "Merge on green" exactly: always the gated merge that section gives (`forge-merge`:
+  `node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner>/<repo> --pr <n>`, from the repo's checkout), never through a pipe. A `RESULT: NO CHECKS` or `TIMED OUT` is not red:
   escalate it with that line, don't report a CI failure. **Never `--auto`**: `hooks/merge-gate.mjs` denies it, and the
   branch-protection probe that used to select between them is pointless — no
   repo in this org has required checks, so `--auto` could never wait. A draft
