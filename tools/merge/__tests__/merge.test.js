@@ -5,7 +5,13 @@
 // then confirm from the PR's STATE, never an exit code. Every dependency is
 // injected, so nothing here reaches GitHub.
 
-const { mergePr, RESULT, EXIT, parsePreMerge } = require('../lib/merge');
+const {
+  mergePr,
+  pinnedMerge,
+  RESULT,
+  EXIT,
+  parsePreMerge,
+} = require('../lib/merge');
 
 const pull = (over = {}) => ({
   number: 7,
@@ -281,5 +287,67 @@ describe('parsePreMerge — the repo declares its own checks (.forge/merge.json)
     [JSON.stringify({})],
   ])('refuses a malformed file rather than skipping its checks: %s', text => {
     expect(() => parsePreMerge(text)).toThrow(/\.forge\/merge\.json/);
+  });
+});
+
+// forge#227: safe-merge merges through this same step, so it is tested on
+// its own: given the commit the checks passed on, merge exactly that commit
+// and let the PR's state decide.
+describe('pinnedMerge — the step both merge routes share', () => {
+  const step = async (views, { mergeFails } = {}) => {
+    const calls = [];
+    let at = 0;
+    const out = await pinnedMerge({
+      repo: 'o/r',
+      pr: '7',
+      sha: 'abc123',
+      prView: async () => {
+        calls.push('view');
+        const v = views[Math.min(at, views.length - 1)];
+        at += 1;
+        return v;
+      },
+      merge: async sha => {
+        calls.push(`merge:${sha}`);
+        if (mergeFails) {
+          throw Object.assign(new Error(mergeFails), { stderr: mergeFails });
+        }
+      },
+      sleep: async () => calls.push('sleep'),
+    });
+    return { ...out, calls };
+  };
+
+  it('merges the checked commit and reports the merge commit', async () => {
+    const out = await step([
+      pull(),
+      pull({ state: 'MERGED', mergeCommit: 'm1' }),
+    ]);
+    expect(out.line).toBe('RESULT: MERGED — m1');
+    expect(out.calls).toEqual(['view', 'merge:abc123', 'view']);
+  });
+
+  it('refuses without a merge call when the head moved past the checked commit', async () => {
+    const out = await step([pull({ headRefOid: 'pushed1' })]);
+    expect(out.result).toBe(RESULT.REFUSED);
+    expect(out.line).toMatch('head moved from abc123 to pushed1');
+    expect(out.calls).toEqual(['view']);
+  });
+
+  it('a merge call that errors while the PR merged is MERGED', async () => {
+    const out = await step(
+      [pull(), pull({ state: 'MERGED', mergeCommit: 'm2' })],
+      {
+        mergeFails: 'socket hang up',
+      }
+    );
+    expect(out.result).toBe(RESULT.MERGED);
+  });
+
+  it('a merge call that succeeds while the PR stays open is REFUSED, with why', async () => {
+    const out = await step([pull(), pull({ mergeableState: 'blocked' })]);
+    expect(out.result).toBe(RESULT.REFUSED);
+    expect(out.line).toMatch('PR still OPEN (mergeable: BLOCKED)');
+    expect(out.calls).toContain('sleep');
   });
 });

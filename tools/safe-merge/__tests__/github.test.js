@@ -2,7 +2,7 @@
 // `gh pr view --json files` and `gh pr merge` go through GraphQL, which a
 // cloud session refuses, so safe-merge could not merge anything there.
 
-const { readCi, readFiles, mergePr } = require('../lib/github');
+const { readCi, readFiles } = require('../lib/github');
 
 const ok = stdout => ({ ok: true, code: 0, stdout, stderr: '' });
 const failed = stderr => ({ ok: false, code: 1, stdout: '', stderr });
@@ -28,6 +28,20 @@ describe('readCi', () => {
     });
   });
 
+  it('with a sha, reads the checks of that commit: the one safe-merge will merge (forge#227)', async () => {
+    const sha = 'b'.repeat(40);
+    const gh = jest.fn(async args =>
+      args.some(a => /check-runs/.test(a)) ? ok('') : ok('{"statuses":[]}')
+    );
+    await readCi(gh, 'o/r', 3, sha);
+    const paths = gh.mock.calls.map(([args]) =>
+      args.find(a => a.startsWith('repos/'))
+    );
+    expect(paths.every(p => p.startsWith(`repos/o/r/commits/${sha}/`))).toBe(
+      true
+    );
+  });
+
   it("a failed read says so, with gh's error", async () => {
     await expect(
       readCi(async () => failed('HTTP 502'), 'o/r', 3)
@@ -48,32 +62,5 @@ describe('readFiles', () => {
     await expect(
       readFiles(async () => failed('HTTP 404'), 'o/r', 3)
     ).resolves.toBeNull();
-  });
-});
-
-describe('mergePr', () => {
-  it('squash-merges through the REST endpoint', async () => {
-    const gh = jest.fn(async () => ok('{"merged":true,"sha":"abc"}'));
-    await expect(mergePr(gh, 'o/r', 3)).resolves.toEqual({
-      ok: true,
-      detail: '',
-    });
-    expect(gh.mock.calls[0][0]).toEqual([
-      'api',
-      '-X',
-      'PUT',
-      'repos/o/r/pulls/3/merge',
-      '-f',
-      'merge_method=squash',
-    ]);
-  });
-
-  it('a refused merge says why', async () => {
-    const gh = async () =>
-      failed('HTTP 405: Required status check "test" is failing');
-    await expect(mergePr(gh, 'o/r', 3)).resolves.toEqual({
-      ok: false,
-      detail: 'HTTP 405: Required status check "test" is failing',
-    });
   });
 });

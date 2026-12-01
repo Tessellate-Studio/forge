@@ -21,6 +21,10 @@
 //    PRs merged into alate on 2026-09-01/03 have no row. So the append happens
 //    here, as a consequence of merging rather than a thing to remember.
 //
+// 3. The merge is pinned to the commit whose CI was read, and its outcome is
+//    the PR's STATE, not the call's exit code (forge#227). It goes through
+//    the same step as forge-merge (tools/merge/lib/merge.js pinnedMerge).
+//
 // There is NO `--auto` code path and no `--force`. A gate the caller can
 // decline to invoke is not a gate, which is why this performs the merge
 // itself rather than returning a verdict for someone to honour.
@@ -32,7 +36,9 @@
 'use strict';
 
 const { spawn } = require('child_process');
-const { readCi, readFiles, mergePr } = require('./lib/github');
+const { readCi, readFiles } = require('./lib/github');
+const rest = require('../github-rest/lib/rest');
+const { pinnedMerge, RESULT } = require('../merge/lib/merge');
 const {
   routeFix,
   summariseChecks,
@@ -69,7 +75,8 @@ const USAGE = `safe-merge — merge an automated fix only when the checks that e
   --why      <free text>         optional  (recorded, never routed on)
   --dry-run                      optional  (print the verdict, merge nothing)
 
-Exit: 0 merged · 10 refused · 11 merged but the log append failed · 2 usage · 1 internal`;
+Exit: 0 merged · 10 refused · 11 merged but the log append failed · 2 usage ·
+1 internal, or the merge outcome could not be read (look at the PR before retrying)`;
 
 // ---------------------------------------------------------------------------
 // Process plumbing
@@ -124,8 +131,8 @@ const gh = (args, input) => run('gh', args, input);
 // ---------------------------------------------------------------------------
 
 /** CI. Fetch only — the bucket-to-status rules live in summariseChecks, where they are tested. */
-async function observeCi(repo, pr) {
-  const read = await readCi(gh, repo, pr);
+async function observeCi(repo, pr, sha) {
+  const read = await readCi(gh, repo, pr, sha);
   if (!read.ok) {
     return {
       status: 'unknown',
@@ -329,13 +336,26 @@ function usageError(message) {
  * a merged PR with no breadcrumb is a different situation from a refusal, and
  * the two must not be reported the same way.
  */
-async function mergeAndRecord(options) {
-  const merge = await mergePr(gh, options.repo, options.pr);
-  if (!merge.ok) {
-    process.stderr.write(`\nmerge failed: ${merge.detail}\n`);
-    return EXIT.REFUSED;
+async function mergeAndRecord(options, sha) {
+  const run = rest.throwing(gh);
+  const merged = await pinnedMerge({
+    repo: options.repo,
+    pr: options.pr,
+    sha,
+    prView: () => rest.prView(run, options.repo, options.pr),
+    merge: pinned =>
+      rest.prMerge(run, options.repo, options.pr, { sha: pinned }),
+    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+  });
+  process.stdout.write(`\n${merged.line}\n`);
+  if (merged.result !== RESULT.MERGED) {
+    if (merged.detail) {
+      process.stderr.write(`${merged.detail}\n`);
+    }
+    // UNKNOWN is not a refusal: the PR may have merged. Say so, so the
+    // caller looks rather than retrying or reporting it unmerged.
+    return merged.result === RESULT.UNKNOWN ? EXIT.INTERNAL : EXIT.REFUSED;
   }
-  process.stdout.write(`\nMerged ${options.repo}#${options.pr}.\n`);
 
   const today = new Date().toISOString().slice(0, 10);
   const prLink = `[#${options.pr}](https://github.com/${options.repo}/pull/${options.pr})`;
@@ -382,9 +402,20 @@ async function main() {
     return usageError('--declare must be exactly "guard" or "rewrite"');
   }
 
+  // The head commit, read once: CI is read on it, and only it is merged.
+  let head;
+  try {
+    head = (await rest.prView(rest.throwing(gh), options.repo, options.pr))
+      .headRefOid;
+  } catch (error) {
+    process.stderr.write(
+      `could not read ${options.repo}#${options.pr}: ${rest.errorText(error)}\n`
+    );
+    return EXIT.INTERNAL;
+  }
   const diff = await observeDiff(options.repo, options.pr);
   const [ci, cooldown, deviceVerification] = await Promise.all([
-    observeCi(options.repo, options.pr),
+    observeCi(options.repo, options.pr, head),
     observeCooldown(options.repo, diff ? diff.productionFiles : []),
     fetchVerification(options.repo, options.pr),
   ]);
@@ -408,7 +439,7 @@ async function main() {
     return EXIT.MERGED;
   }
 
-  return mergeAndRecord(options);
+  return mergeAndRecord(options, head);
 }
 
 main()

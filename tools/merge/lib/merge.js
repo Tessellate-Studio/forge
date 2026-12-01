@@ -62,6 +62,18 @@ const done = (key, line, detail = '') => ({
   detail,
 });
 
+/** A PR reader for one run: the PR, or the UNKNOWN result that ends the run. */
+const readPr = (prView, label) => when =>
+  prView().then(
+    pull => ({ pull }),
+    error => ({
+      fail: done(
+        'UNKNOWN',
+        `could not read ${label} ${when}: ${reason(error)}`
+      ),
+    })
+  );
+
 /**
  * The checks a repo declares in `.forge/merge.json` (`text` is its content
  * on the base branch, or null when it has none):
@@ -135,17 +147,7 @@ async function mergePr({
   log = () => {},
 }) {
   const label = `${repo}#${pr}`;
-  // Every PR read: the PR, or the UNKNOWN result that ends the run.
-  const view = when =>
-    prView().then(
-      pull => ({ pull }),
-      error => ({
-        fail: done(
-          'UNKNOWN',
-          `could not read ${label} ${when}: ${reason(error)}`
-        ),
-      })
-    );
+  const view = readPr(prView, label);
 
   const first = await view('at the start');
   if (first.fail) {
@@ -224,6 +226,36 @@ async function mergePr({
     }
   }
 
+  return pinnedMerge({
+    repo,
+    pr,
+    sha: start.headRefOid,
+    prView,
+    merge,
+    sleep,
+    settleMs,
+  });
+}
+
+/**
+ * The last step of every merge route (forge-merge, safe-merge: forge#227).
+ * Given the commit the checks passed on: re-read the PR (closed, merged, or
+ * a newer head: stop), merge exactly that commit, then let the PR's STATE
+ * decide, never the call's exit code (alate 2026-09-07: one merge reported
+ * both ways). Returns the same {result, code, line, detail} as mergePr.
+ */
+async function pinnedMerge({
+  repo,
+  pr,
+  sha,
+  prView,
+  merge,
+  sleep,
+  settleMs = 3000,
+}) {
+  const label = `${repo}#${pr}`;
+  const view = readPr(prView, label);
+
   // The checks passed on one head. A push since then is code nobody checked.
   const again = await view('after the checks');
   if (again.fail) {
@@ -236,16 +268,15 @@ async function mergePr({
       `${label} was ${head.state.toLowerCase()} by someone else during this run`
     );
   }
-  if (head.headRefOid !== start.headRefOid) {
+  if (head.headRefOid !== sha) {
     return done(
       'REFUSED',
-      `the head moved from ${start.headRefOid} to ${head.headRefOid} after the checks; run again`
+      `the head moved from ${sha} to ${head.headRefOid} after the checks; run again`
     );
   }
-
   let mergeError = '';
   try {
-    await merge(head.headRefOid);
+    await merge(sha);
   } catch (error) {
     mergeError = reason(error);
   }
@@ -282,4 +313,4 @@ async function mergePr({
   );
 }
 
-module.exports = { mergePr, parsePreMerge, RESULT, EXIT };
+module.exports = { mergePr, pinnedMerge, parsePreMerge, RESULT, EXIT };
