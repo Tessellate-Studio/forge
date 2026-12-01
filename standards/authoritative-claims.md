@@ -60,7 +60,7 @@ you actually use to the user.
 - **Exit status through a pipe is the last command's.** `npx tsc --noEmit |
   head; echo $?` reports `head`'s, and `cmd | tail && next` gates on `tail`'s.
   The same trap [`workflows.md` → "Merge on green"](./workflows.md) names for
-  `gh pr checks | tail && merge`, and it takes the same fix:
+  `gh pr checks | tail && merge`, and it takes the same fix: <!-- porcelain-ok: history -->
   `cmd >/dev/null && next`.
 - **A claim that something CANNOT be done is a behaviour claim too, and the
   most expensive one to get wrong.** *This is untestable · there is no way in ·

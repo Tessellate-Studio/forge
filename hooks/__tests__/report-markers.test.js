@@ -64,6 +64,84 @@ describe('reading the body', () => {
   });
 });
 
+// forge#220: the standards now give the REST forms (`gh pr …` goes through
+// GraphQL, which a cloud session refuses). A PR body published by REST must
+// meet the same rule, or the hook is a gate the REST route walks around.
+describe('a PR body published by REST', () => {
+  it.each([
+    "gh api repos/o/r/pulls -f title=t -f head=b -f base=master -f body='- ✅ x' -F draft=true",
+    'gh api -X PATCH repos/o/r/pulls/12 -F body=@pr.md',
+    'gh api repos/{owner}/{repo}/pulls -f title=t -f head=b -f base=master -F body=@"$TEMP/pr.md"',
+    'gh api repos/o/r/pulls --input payload.json',
+    // Code review of forge#220: a quoted path must not walk past the rule.
+    'gh api "repos/{owner}/{repo}/pulls" -f title=t -f body=\'- x\'',
+    "gh api -X PATCH 'repos/o/r/pulls/3' -F body=@b.md",
+  ])('checks %s', cmd => expect(isPrBodyCommand(cmd)).toBe(true));
+
+  it.each([
+    'gh api repos/o/r/issues/12/comments -f body=x',
+    'gh api -X PUT repos/o/r/pulls/12/merge -f merge_method=squash',
+    'gh api repos/o/r/pulls/12',
+    'gh api repos/o/r/issues -f title=t -f body=x',
+  ])('ignores %s', cmd => expect(isPrBodyCommand(cmd)).toBe(false));
+
+  it('reads an inline -f body, quoted either way', () => {
+    expect(
+      extractBody("gh api repos/o/r/pulls -f title=t -f body='- ✅ a'")
+    ).toEqual({ text: '- ✅ a' });
+    expect(
+      extractBody('gh api repos/o/r/pulls -f "body=- 🟡 b" -f title=t')
+    ).toEqual({ text: '- 🟡 b' });
+    expect(
+      extractBody('gh api repos/o/r/pulls -f body="- ✅ c\\n- 🟡 d"')
+    ).toEqual({ text: '- ✅ c\n- 🟡 d' });
+  });
+
+  it('reads a heredoc -f body', () => {
+    const cmd =
+      'gh api repos/o/r/pulls -f title=t -f body="$(cat <<\'EOF\'\n- ✅ done\nEOF\n)"';
+    expect(extractBody(cmd)).toEqual({ text: '- ✅ done' });
+  });
+
+  it('reads a -F body=@file, and a file the same command writes', () => {
+    expect(
+      extractBody('gh api -X PATCH repos/o/r/pulls/3 -F body=@"$TEMP/pr.md"')
+    ).toEqual({ file: '$TEMP/pr.md' });
+    const cmd =
+      "cat > b.md <<'EOF'\n- plain\nEOF\ngh api repos/o/r/pulls -f title=t -F body=@b.md";
+    expect(extractBody(cmd)).toEqual({ text: '- plain' });
+  });
+
+  it('reads the body out of an --input JSON payload', () => {
+    expect(extractBody('gh api repos/o/r/pulls --input p.json')).toEqual({
+      file: 'p.json',
+      json: true,
+    });
+    const cmd =
+      'cat > p.json <<\'EOF\'\n{"title":"t","body":"- plain"}\nEOF\ngh api repos/o/r/pulls --input p.json';
+    expect(extractBody(cmd)).toEqual({ text: '- plain' });
+  });
+
+  it('the hook denies an unmarked REST body file and allows a marked one', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'markers-rest-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'bad.md'), '- plain point\n');
+      fs.writeFileSync(
+        path.join(dir, 'good.json'),
+        JSON.stringify({ body: '- ✅ marked' })
+      );
+      const ask = command =>
+        run({ tool_name: 'Bash', cwd: dir, tool_input: { command } });
+      expect(ask('gh api -X PATCH repos/o/r/pulls/3 -F body=@bad.md')).toMatch(
+        /"deny"/
+      );
+      expect(ask('gh api repos/o/r/pulls --input good.json')).toBe('');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the rule', () => {
   it('passes a body whose every point has a marker', () => {
     const body =

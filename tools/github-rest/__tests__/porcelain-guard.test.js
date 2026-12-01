@@ -25,11 +25,15 @@ const DIRS = [
   'references',
   'rubric',
 ];
-const PORCELAIN = '(?:pr|issue|label|repo|search|release)';
+const { PORCELAIN_GROUPS: PORCELAIN, walk } = require('../lib/porcelain');
 const VERB =
   '(?:view|list|checks|merge|create|edit|delete|comment|close|reopen|status|diff|ready|clone)';
 
 const PATTERNS = [
+  // gh api graphql — refused in a cloud session too (forge#220). A call that
+  // has no REST form and may fail harmlessly says `porcelain-ok: <why>` on
+  // the line before it.
+  /\[\s*['"]api['"]\s*,\s*['"]graphql['"]/g,
   // gh([...]) / run([...]) / spawn('gh', [...]) / execFile*('gh', [...]) — first arg a porcelain group
   new RegExp(
     `(?:\\bgh|\\brun|\\bspawn\\w*|\\bexecFile\\w*)\\(\\s*(?:['"]gh['"]\\s*,\\s*)?\\[\\s*['"]${PORCELAIN}['"]`,
@@ -43,33 +47,21 @@ const PATTERNS = [
   ),
   // a shell string handed to exec: execSync('gh pr …') / exec(`gh issue …`)
   new RegExp(
-    `\\bexec\\w*\\(\\s*[\`'"]gh\\s+(?:${PORCELAIN}\\s|auth\\s+status)`,
+    `\\bexec\\w*\\(\\s*[\`'"]gh\\s+(?:${PORCELAIN}\\s|auth\\s+status|api\\s+graphql\\b)`,
     'g'
   ),
   // gh auth status as an argument list
   /\[\s*['"]auth['"]\s*,\s*['"]status['"]/g,
 ];
 
-function sourceFiles(dir) {
-  if (!fs.existsSync(dir)) {
-    return [];
-  }
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      return [
-        'node_modules',
-        '__tests__',
-        '__fixtures__',
-        'test-support',
-        'tests',
-      ].includes(entry.name)
-        ? []
-        : sourceFiles(full);
-    }
-    return /\.(c|m)?js$/.test(entry.name) ? [full] : [];
-  });
-}
+const sourceFiles = dir =>
+  walk(dir, name => /\.(c|m)?js$/.test(name), [
+    'node_modules',
+    '__tests__',
+    '__fixtures__',
+    'test-support',
+    'tests',
+  ]);
 
 /**
  * Code with its comments blanked, line numbers kept. A scanner, not a regex:
@@ -112,10 +104,20 @@ function withoutComments(text) {
 function offenders(files) {
   const found = [];
   for (const file of files) {
-    const code = withoutComments(fs.readFileSync(file, 'utf8'));
+    const source = fs.readFileSync(file, 'utf8');
+    const lines = source.split('\n');
+    const code = withoutComments(source);
     for (const re of PATTERNS) {
       for (const m of code.matchAll(re)) {
         const line = code.slice(0, m.index).split('\n').length;
+        // A deliberate exception names itself on its line or the one before.
+        if (
+          /porcelain-ok/.test(
+            `${lines[line - 2] || ''}\n${lines[line - 1] || ''}`
+          )
+        ) {
+          continue;
+        }
         found.push(`${path.relative(ROOT, file)}:${line}  ${m[0].trim()}`);
       }
     }
@@ -142,6 +144,9 @@ describe('no gh porcelain in forge code (forge#218)', () => {
     ['execSync(`gh pr comment ${n} --body "${b}"`)'],
     ["execSync('gh auth status')"],
     ["gh(['auth', 'status'])"],
+    ["await gh(['api', 'graphql', '-f', 'query=…'])"],
+    ["await gh([\n  'api',\n  'graphql',\n])"],
+    ["execSync('gh api graphql -f query=x')"],
     // A `//` or `/*` inside a string is not a comment, and hides nothing.
     ["const u = 'x//y'; await gh(['pr', 'merge', n]);"],
     ["const g = 'src/**/*.js'; await gh(['pr', 'view', n]); const h = 'a*/b';"],

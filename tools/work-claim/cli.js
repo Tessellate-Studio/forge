@@ -831,6 +831,7 @@ async function release(target, opts) {
     // live 🚧 should be worth scrolling past. Same call the device-test drain
     // uses to minimize a done item.
     try {
+      // porcelain-ok: REST has no minimize; this fails harmlessly in a cloud session, where GraphQL is refused (forge#220).
       await gh([
         'api',
         'graphql',

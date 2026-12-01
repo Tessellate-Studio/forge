@@ -15,6 +15,7 @@ const require = createRequire(import.meta.url);
 const {
   isPrBodyCommand,
   extractBody,
+  bodyFromJson,
   checkBody,
   REFUSAL,
 } = require('./lib/report-markers.js');
@@ -64,6 +65,10 @@ const main = async () => {
     }
     try {
       body = readFileSync(path.resolve(payload?.cwd || '.', p), 'utf8');
+      // `gh api … --input file`: the PR body is the payload's `body` field.
+      if (found.json) {
+        body = bodyFromJson(body);
+      }
     } catch {
       return allow();
     }

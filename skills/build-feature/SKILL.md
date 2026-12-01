@@ -411,10 +411,10 @@ good PRs and destroys feedback speed, so the bulk of E2E runs _post_-merge.
 2. **Open the PR as a DRAFT, get CI green, and hand it back.** The owner
    decides when it is ready to test and take a real look (owner decision
    2026-09-11, confirmed 2026-09-18). Do not mark it ready yourself. **When the
-   owner marks it ready or says merge**, run the gated merge:
-   `node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh pr merge <n> -R <owner/name> --squash`
-   — the exit-status gate (it waits for checks to register and retries a
-   network blip, which `gh pr checks --watch` reads as red), never a pipe (`| tail && ...` reports tail's exit code,
+   owner marks it ready or says merge**, run the gated merge as
+   `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Merge on green" gives it
+   (checks-gate, then the REST merge) — the exit-status gate (it waits for checks to register and retries a
+   network blip, which `gh pr checks --watch` reads as red), never a pipe (`| tail && ...` reports tail's exit code, <!-- porcelain-ok: history -->
    not the checks'). **Do not use `--auto`.** `hooks/merge-gate.mjs` denies it
    at `PreToolUse`, so the call fails rather than merging; and it would be
    wrong even unblocked, because auto-merge waits only on REQUIRED checks and
