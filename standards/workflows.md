@@ -53,7 +53,7 @@ artifact, **extend the one that exists — never build a parallel one.**
   description), and `tools/labels/bootstrap.js` creates them. Anything that
   tells someone to create or apply a label reads it from there
   (`labelSpec(name)`); `tools/labels/__tests__/registry.test.js` fails CI on a
-  `gh label create` / `--add-label` for a name the registry does not have, or
+  `gh label create` / `--add-label` (or their REST forms) for a name the registry does not have, or <!-- porcelain-ok: hook reads -->
   in a colour it does not use. No label other than a P label wears a P
   colour, so priority reads at a glance.
 - **Claims** are the 🚧 work claim. A new kind of ownership is a field on it
@@ -66,6 +66,7 @@ artifact, **extend the one that exists — never build a parallel one.**
 
 ### GitHub from code: REST only — [enforced]
 
+<!-- porcelain-ok-start: this section names the refused forms on purpose -->
 `gh pr …`, `gh issue …`, `gh label …`, `gh repo view`, `gh search` and
 `gh release list` go through GitHub's **GraphQL** API. A Claude Code cloud
 session refuses GraphQL (`HTTP 403: GitHub GraphQL is not available`), so a
@@ -94,12 +95,19 @@ readiness is a real call, `gh api rate_limit` (forge#202).
 | `gh pr edit N --add-label device-unverified` · `gh issue edit` | `gh api -X POST repos/R/issues/N/labels -f 'labels[]=device-unverified'` |
 | `gh pr comment N` · `gh issue comment N` | `gh api repos/R/issues/N/comments -f body=…` |
 | `gh issue create …` | `gh api repos/R/issues -f title=… -f body=… -f 'labels[]=device-test'` |
-| `gh issue list -l device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open" --jq '.[] \| select(.pull_request \| not)'` |
+| `gh issue list -l device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open&per_page=100" --jq '.[] \| select(.pull_request \| not)'` |
 | `gh issue close N --reason …` | `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` |
-| `gh label list` · `create` · `edit` · `delete` | `gh api --paginate repos/R/labels` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
+| `gh label list` · `create` · `edit` · `delete` | `gh api --paginate "repos/R/labels?per_page=100"` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
 
-Skill text still names porcelain commands in places; on the laptop they work.
-In a cloud session, read each through this table.
+<!-- porcelain-ok-end -->
+
+The text agents follow is REST too (forge#220): no skill, standard or
+reference gives a porcelain command to run.
+`tools/github-rest/__tests__/porcelain-docs.test.js` fails CI on one in a code
+block or a code span. A line that names one on purpose says so in an HTML
+comment, `<!-- porcelain-ok: <why> -->`, with one of five reasons:
+`prohibition`, `refused form`, `history`, `hook reads` (what a hook matches)
+or `laptop` (a form only the laptop can run).
 
 The litmus device lock (retired 2026-09-25) is the example: a second claim
 format in a second place, doing a job the existing claim did with one field.
@@ -177,7 +185,7 @@ branch name the PR was opened from:
 git fetch origin --quiet
 for b in $(git for-each-ref --format='%(refname:short)' 'refs/heads/done/**'); do
   sha=$(git rev-parse --short "$b")
-  pr=$(gh pr list --state merged --head "${b#done/}" --json number --jq '.[0].number')
+  pr=$(gh api "repos/{owner}/{repo}/pulls?state=closed&head={owner}:${b#done/}" --jq '[.[] | select(.merged_at)][0].number // empty')
   if [ -n "$pr" ]; then
     echo "MERGED as #$pr   $sha  $b"
   else
@@ -243,8 +251,8 @@ owner question, not decided here.
 exactly two, and the `[enforced]` hook below refuses everything else:
 
 ```bash
-# A merge you were asked for:
-node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh pr merge <n> -R <owner/name> --squash
+# A merge you were asked for: forge-merge (below), from the repo's checkout.
+node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
 
 # An automated merge (crash-monitor, status-check, security-sweep, roadmap-pulse).
 # safe-merge does NOT wait: it reads CI once, and a check still running refuses
@@ -280,7 +288,7 @@ one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
 12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. Per-repo merge
 scripts (alate's `merge-on-green.sh`) are retired through it: shadow 3 merges, then remove.
 
-**`gh pr merge --auto` is banned outright**, and this paragraph used to
+**`gh pr merge --auto` is banned outright**, and this paragraph used to <!-- porcelain-ok: prohibition -->
 recommend it — "arm it at PR-open, don't babysit it". That advice was wrong and
 shipped unverified merges for months. GitHub's auto-merge blocks only on
 REQUIRED status checks; no repo in this org has any (the private ones cannot,
@@ -291,17 +299,17 @@ queued. `hooks/merge-gate.mjs` now denies the flag, so the old advice is not
 merely stale — it is unrunnable.
 
 **Gate the merge on the check command's OWN exit status — never through a
-pipe.** `gh pr checks N --watch | tail` reports tail's exit code, not the
+pipe.** `gh pr checks N --watch | tail` reports tail's exit code, not the <!-- porcelain-ok: history -->
 checks', so `&& gh pr merge` fires even when a check failed. Same trap:
 `npm audit | tail; echo $?`. Correct shape:
 `node …/checks-gate/cli.js --repo R --pr N && gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash`
-(the REST merge: `gh pr merge` fails in a cloud session, "GitHub from code:
+(the REST merge: `gh pr merge` fails in a cloud session, "GitHub from code: <!-- porcelain-ok: refused form -->
 REST only"). (Precedent:
 2026-07-25, forge PR #22 merged past a red Security Scan exactly this way.)
 
-**Gate on `checks-gate`, not on `gh pr checks --watch`.** `--watch`'s exit code
+**Gate on `checks-gate`, not on `gh pr checks --watch`.** `--watch`'s exit code <!-- porcelain-ok: history -->
 is non-zero for more than a failed check, so it reads as red when nothing
-failed. alate, 2026-09-09/10: alate#752 ran seconds after `gh pr create`, and
+failed. alate, 2026-09-09/10: alate#752 ran seconds after `gh pr create`, and <!-- porcelain-ok: history -->
 `--watch` failed at once on "no checks reported"; alate#791 had seven checks
 green and `mobile` pending when `--watch` exited on `net/http: TLS handshake
 timeout`. Both failed closed, but each stalled a ship chain and read as a real
@@ -324,7 +332,7 @@ stays a human call.
 **[enforced] A hook refuses an ungated merge — this is no longer only prose.**
 `hooks/merge-gate.mjs` runs on `PreToolUse` for `Bash` and `PowerShell` and
 denies the tool call outright unless the command is one of the two sanctioned
-routes: the `safe-merge` CLI, or `checks-gate` (or a `gh pr checks … --watch`)
+routes: the `safe-merge` CLI, or `checks-gate` (or a `gh pr checks … --watch`) <!-- porcelain-ok: hook reads -->
 gated to the merge by a single `&&` with its own exit status intact. It also refuses `--auto` and
 `--admin` unconditionally, and refuses `;` / `||` sequencing, which does not
 gate at all (`||` merges precisely _because_ the check failed). The other two
@@ -337,7 +345,7 @@ Three things worth knowing about it:
 - **It constrains the agent, not you.** `PreToolUse` sees the model's tool calls
   only; your own terminal and the GitHub UI are untouched.
 - **It reads command position, not raw text.** Quoted spans are blanked before
-  matching, so a commit message or a doc that mentions `gh pr merge --auto` is
+  matching, so a commit message or a doc that mentions `gh pr merge --auto` is <!-- porcelain-ok: hook reads -->
   prose, not an argument. A gate that blocked its own documentation would be
   something to route around rather than satisfy.
 - **It fails closed.** A command that is merge-shaped but cannot be classified
@@ -353,7 +361,7 @@ test→PR edge is the `**Verifies:** #<pr>` line every device test carries
 - **Run it first** — `/forge:device-test`, close it `completed` when it passes,
   then merge; or
 - **ship before a device pass on purpose, and say so on the PR:**
-  `gh pr edit <n> --add-label device-unverified`. Often the right call: an
+  `gh api repos/<owner/repo>/issues/<n>/labels -f 'labels[]=device-unverified'`. Often the right call: an
   OTA-delivered change can only be tested once it ships. The label stays on the
   PR as the record that it went out unverified. It is not a way past the hook —
   if nobody has thought about it, ask the user.
@@ -371,7 +379,7 @@ still covers that half.
 Why it exists at all: every rule above was written down before it was enforced,
 and each was then broken by the same session that could have read it — alate's
 five 1-2s merges, forge #22's pipe, and the 2026-09-08 session that merged
-loom#131 and mood-layer#111 with a bare `gh pr merge --squash` an hour after
+loom#131 and mood-layer#111 with a bare `gh pr merge --squash` an hour after <!-- porcelain-ok: history -->
 documenting why not to. `safe-merge` already says it: _a gate the caller can
 decline to invoke is not a gate_. That was true of `safe-merge` itself until
 this hook.
@@ -412,7 +420,7 @@ rule had been prose, and each PR's CI was green against a master that no
 longer existed.
 
 **What this does not catch:** a merge that skips checks-gate — the
-`gh pr checks --watch && gh pr merge` form the hook still accepts, or the
+`gh pr checks --watch && gh pr merge` form the hook still accepts, or the <!-- porcelain-ok: hook reads -->
 GitHub UI — in the window before the sweep posts. Use checks-gate.
 
 ## Local gates stay light — the runner is the authoritative gate
@@ -513,7 +521,7 @@ entries to a `BACKLOG.md`. (Another app that still has one migrates with
 |---|---|
 | A work item: what, why, done-when, what's left **now** | The **issue body**, edited in place so it stays true |
 | Progress notes, findings, status changes, "tried X, didn't work" | **Issue comments**: append-only, one per event |
-| A piece that has its own done state and could close on its own | A **sub-issue** (`gh issue create --parent N`, ≤100 per parent) |
+| A piece that has its own done state and could close on its own | A **sub-issue** (create it, then `gh api repos/R/issues/N/sub_issues -F sub_issue_id=<its .id>`, ≤100 per parent) |
 | A small checklist with no separate lifecycle | `- [ ]` lines in the body |
 | "Does the owner approve X?" | A **draft PR labelled `decision`** that adds or edits a doc in `memory/decisions/`. Merge = approve, close = reject |
 | A decided design, and rejected alternatives worth keeping | `memory/decisions/` (ADR / pitch / RFD) |
@@ -548,7 +556,7 @@ have, so run it before relying on a form. The old `critical` / `high` /
 relabelling.
 
 **Colours live in `tools/labels/lib/labels.js` only** — never hand-pick one in
-`gh label create`; run bootstrap instead, which also re-colours drifted labels.
+`gh label create` or its REST form; run bootstrap instead, which also re-colours drifted labels. <!-- porcelain-ok: prohibition -->
 The palette (owner ruling 2026-09-25) is earthy, muted and bright mixed, one
 colour per label, and a family shares a hue: `P0`–`P3` run brick → sand, the
 device-test queue is browns, and every `needs-*` label is a muted grey-purple
@@ -599,19 +607,21 @@ starts on it claims it straight away rather than leaving it looking free.
 
 Skills and sessions file through **`wi new`** (`tools/work-item/cli.js`), which
 renders the shared body sections, requires exactly one `--priority P0..P3`,
-and lists the open issues before it creates (`gh issue list -L 1000`, never the
-search API, which lags by minutes and has filed duplicates elsewhere).
+and lists every open issue before it creates (the REST issues list, every
+page; never the search API, which lags by minutes and has filed duplicates
+elsewhere).
 `wi new --dry-run` prints the body without creating anything. `wi` not on
 PATH → `node "${CLAUDE_PLUGIN_ROOT}/tools/work-item/cli.js" new …`. If this
 forge predates the tool, do the same by hand: list the open issues
-(`gh issue list -R <repo> --state open -L 1000 --json number,title`), check
-for a duplicate, then `gh issue create -R <repo> --label <P> --label <type> …`
+(`gh api -X GET --paginate repos/<repo>/issues -f state=open -f per_page=100 --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'`),
+check for a duplicate, then `gh api repos/<repo>/issues -f title=… -f body=… -f 'labels[]=<P>' -f 'labels[]=<type>'`
 with every label in the create call (one write, one notification).
 
-**A missing label fails the whole create.** `gh issue create --label "$(forge-label P1 --repo <repo> 2>/dev/null || echo P1)"`
-refuses outright in a repo that has no `P1` label, and not every repo has the
+**A missing label breaks the create.** `gh issue create` refuses a label the <!-- porcelain-ok: refused form -->
+repo does not have, and the REST create mints a stray label with that name
+instead, so neither is safe in a repo with no `P1` label; not every repo has the
 set yet (litmus had none on 2026-09-19). Before filing into a repo for the
-first time, check `gh label list -R <repo> -L 200`. Missing → run
+first time, check `gh api --paginate "repos/<repo>/labels?per_page=100" --jq '.[].name'`. Missing → run
 `tools/labels/bootstrap.js --repo <repo>` (idempotent). If that isn't possible,
 file with the labels that do exist plus `needs-triage`, and say which P it
 should carry in the body. Never drop the issue because a label is missing:
@@ -654,7 +664,7 @@ label in the sidebar in the same step.
 - **Link a decision to its issue in both directions.** The decision doc gets a
   `**Tracking:** <repo>#N` line; the issue body links the doc.
 - **"Strike-through, don't delete" becomes "close with a reason, never
-  delete".** `gh issue close N --reason completed|not_planned --comment "<why>"`.
+  delete".** Comment `<why>`, then `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` (or `not_planned`).
   Deleting an issue is irreversible and is never an agent action.
 
 ### Blocked work has a GitHub dependency, so the trail is one click
@@ -788,8 +798,8 @@ in the comment that applies it, matching the `wip` staleness window so the two
 conventions read the same way.
 
 ```bash
-gh pr edit <n> -R <owner/repo> --add-label "on hold"
-gh pr comment <n> -R <owner/repo> --body "**On hold** — <why>. Review by **<date, +14 days>**."
+gh api repos/<owner/repo>/issues/<n>/labels -f 'labels[]=on hold'
+gh api repos/<owner/repo>/issues/<n>/comments -f body="**On hold** — <why>. Review by **<date, +14 days>**."
 ```
 
 If the repo lacks the label, create it from the registry — same colour and
@@ -983,7 +993,7 @@ is minutes):
 3. 3+ entries on one theme → promote to an anti-pattern (app's
    `memory/project_anti_patterns.md`, or here if app-agnostic).
 4. **Search the tracker for the same complaint, too — closed issues
-   included** (`gh search issues -R <repo> "<symptom words>" --state all`).
+   included** (`gh api -X GET search/issues -f q='repo:<repo> is:issue <symptom words>' --jq '.items[] | "#\(.number) \(.state) \(.title)"'`).
    A complaint that comes back after a "fixed" issue closed means the earlier
    fix covered part of it. Before you write code, say what that fix missed and
    why, and make your fix cover the gap.
@@ -1104,7 +1114,7 @@ marker from this fixed set:
   bug fix must never read like a feature or a chore. *Precedent: a chat about
   the alate#1898 fix (PR #1903) gave no sign it was a bug.*
 - **Enforced on PR bodies** (forge#211). `hooks/report-markers.mjs` refuses
-  a `gh pr create` / `gh pr edit` whose body has no marker or has a top-level
+  a `gh pr create` / `gh pr edit`, or a REST create or edit of `repos/…/pulls` (forge#220), whose body has no marker or has a top-level <!-- porcelain-ok: hook reads -->
   point without one. It is a plugin hook, so it fires in every session, chip
   and subagent where forge is enabled, not only ones that read this file.
 - **Nudged on chat reports.** `hooks/reply-markers.mjs` (Stop) reads the
@@ -1485,7 +1495,7 @@ test is the **parent**. It does not wait on the issue, and it does not poll it:
 2. **Check the drain's ticket once, about an hour after the next train slot**
    (the trains run 13:00 and 23:30 IST, so about 14:00 and 00:30), by a
    one-shot scheduled wake-up, not a loop and not a Monitor on the issue:
-   `gh issue view <n> --json state,labels,comments` and read what the drain
+   `gh api repos/<repo>/issues/<n> --jq '{state, labels: [.labels[].name]}'` and `gh api --paginate "repos/<repo>/issues/<n>/comments?per_page=100"`, and read what the drain
    posted since the hand-off. Nothing posted yet: say so and check again after
    the next slot; the train may not have run, and a poll in between finds
    nothing the schedule does not.

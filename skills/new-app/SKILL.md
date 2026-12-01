@@ -32,7 +32,8 @@ Confirm the resolved values back in one line.
 
 ## Step 1 — Create the repo (outward action — confirm once)
 
-`gh repo create Tessellate-Studio/<name> --<private|public> --description "<purpose>"`.
+`gh api -X POST orgs/Tessellate-Studio/repos -f name=<name> -F private=<true|false> -f description="<purpose>"`
+(REST: `gh repo …` goes through GraphQL, which a cloud session refuses).
 Creating a repo is hard to undo with the current token (no `delete_repo` scope) —
 state the exact command and get a go-ahead before running it. Clone locally as a
 sibling of the other app repos.
@@ -114,7 +115,7 @@ says it's ready (see `${CLAUDE_PLUGIN_ROOT}/standards/anti-patterns.md` →
 ## Step 6 — Verify, then report
 
 Verify with sources, not assumptions:
-- `gh repo view Tessellate-Studio/<name>` resolves; visibility matches.
+- `gh api repos/Tessellate-Studio/<name> --jq .visibility` resolves; visibility matches.
 - `git ls-files` shows CLAUDE.md, `.claude/settings.json`, memory/, the SECURITY
   stub.
 - A test run is green; CI is green on the PR.
