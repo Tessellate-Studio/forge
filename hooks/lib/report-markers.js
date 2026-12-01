@@ -15,6 +15,16 @@ const MARKERS = ['👀', '⚠️', '✅', '💡', 'ℹ️', '🟣', '🟡', '�
 // selector, and that is the same marker to a reader.
 const MARKER_PREFIX = /^(👀|⚠️?|✅|💡|ℹ️?|🟣|🟡|💤|🚨|🐛)/u;
 
+// A REST create or edit of a PR: `gh api … repos/O/R/pulls` or `…/pulls/N`
+// (not `…/pulls/N/merge`, `/files`, `/reviews`). forge#220: the standards give
+// this form, since `gh pr …` goes through GraphQL and a cloud session refuses it.
+const REST_PULL =
+  /(^|[;&|(\n]\s*)gh\s+api\b[^\n]*?\srepos\/[^\s'"]+\/pulls(?:\/\d+)?(?=[\s'"]|$)/;
+const REST_BODY = /\s(?:(?:-f|-F|--field|--raw-field)\s+['"]?body=|--input\s)/;
+
+const isRestPrBody = command =>
+  REST_PULL.test(command) && REST_BODY.test(command);
+
 /** Is this `gh` call one that publishes a PR body? */
 function isPrBodyCommand(command) {
   if (typeof command !== 'string') {
@@ -24,8 +34,9 @@ function isPrBodyCommand(command) {
   // Statement-level: `gh pr create|edit` with a body flag. Mentioning the words
   // inside a commit message is not a PR body.
   return (
-    /(^|[;&|(\n]\s*)gh\s+pr\s+(create|edit)\b/.test(command) &&
-    /(\s--body(-file)?\b|\s-[bF]\s)/.test(command)
+    (/(^|[;&|(\n]\s*)gh\s+pr\s+(create|edit)\b/.test(command) &&
+      /(\s--body(-file)?\b|\s-[bF]\s)/.test(command)) ||
+    isRestPrBody(command)
   );
 }
 
@@ -48,8 +59,66 @@ function writtenInCommand(command, target) {
   return n ? n[2] : null;
 }
 
+/** The body a REST PR call carries: inline, a heredoc, `@file`, or `--input` JSON. */
+function extractRestBody(command) {
+  const fromFile = (target, json) => {
+    const written = writtenInCommand(command, target);
+    if (written === null) {
+      return json ? { file: target, json: true } : { file: target };
+    }
+    if (!json) {
+      return { text: written };
+    }
+    try {
+      return { text: String(JSON.parse(written).body || '') };
+    } catch {
+      return null;
+    }
+  };
+  const input = command.match(/\s--input\s+("([^"]+)"|'([^']+)'|(\S+))/);
+  if (input) {
+    return fromFile(input[2] || input[3] || input[4], true);
+  }
+  const atFile = command.match(
+    /\s(?:-F|--field)\s+['"]?body=@("([^"]+)"|'([^']+)'|([^\s'"]+))/
+  );
+  if (atFile) {
+    return fromFile(atFile[2] || atFile[3] || atFile[4], false);
+  }
+  const flag = String.raw`\s(?:-f|-F|--field|--raw-field)\s+`;
+  const heredoc = command.match(
+    new RegExp(
+      `${flag}body="\\$\\(cat <<-?\\s*'?(\\w+)'?\\s*\\n([\\s\\S]*?)\\n\\s*\\1\\s*\\n?\\)"`
+    )
+  );
+  if (heredoc) {
+    return { text: heredoc[2] };
+  }
+  const dq = command.match(
+    new RegExp(
+      `${flag}(?:body="((?:[^"\\\\]|\\\\.)*)"|"body=((?:[^"\\\\]|\\\\.)*)")`
+    )
+  );
+  if (dq) {
+    return {
+      text: (dq[1] ?? dq[2]).replace(/\\n/g, '\n').replace(/\\"/g, '"'),
+    };
+  }
+  const sq = command.match(
+    new RegExp(`${flag}(?:body='([^']*)'|'body=([^']*)')`)
+  );
+  if (sq) {
+    return { text: sq[1] ?? sq[2] };
+  }
+  const bare = command.match(new RegExp(`${flag}body=(\\S+)`));
+  return bare ? { text: bare[1] } : null;
+}
+
 /** Pull the body text, or a body-file path, out of the command. */
 function extractBody(command) {
+  if (isRestPrBody(command)) {
+    return extractRestBody(command);
+  }
   const file = command.match(
     /\s(?:--body-file|-F)[\s=]+("([^"]+)"|'([^']+)'|(\S+))/
   );

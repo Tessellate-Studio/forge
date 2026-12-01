@@ -64,6 +64,10 @@ const main = async () => {
     }
     try {
       body = readFileSync(path.resolve(payload?.cwd || '.', p), 'utf8');
+      // `gh api … --input file`: the PR body is the payload's `body` field.
+      if (found.json) {
+        body = String(JSON.parse(body).body || '');
+      }
     } catch {
       return allow();
     }
