@@ -41,12 +41,6 @@ const {
 const { repoFromRemote } = require('../tools/github-rest/lib/rest.js');
 const { withDeadline } = require('./lib/session-start.js');
 
-// The hint below tells a human to create a label; it reads the name, colour
-// and description from the registry so it cannot mint a drifted copy.
-const UNVERIFIED = require('../tools/labels/lib/labels.js').labelSpec(
-  'device-unverified'
-);
-
 const execFileAsync = promisify(execFile);
 
 // The device-test question (forge#104) may take this long. hooks.json gives
@@ -179,21 +173,6 @@ const deviceCheck = async (command, cwd) => {
   return { ...(await fetchVerification(repo, pr)), repo, pr };
 };
 
-const DEVICE_REFUSAL = ({ detail, repo, pr }) =>
-  [
-    `Refused: ${detail} — nobody has seen this change pass on a device yet (forge#104).`,
-    '\n\nEither:',
-    '\n  1. Run the test first (/forge:device-test), close it `completed` when it passes, then merge; or',
-    '\n  2. Merge before a device pass ON PURPOSE, and say so on the PR, where it stays:',
-    // REST, not `gh label create` / `gh pr edit`: those go through GraphQL,
-    // which a cloud session refuses (forge#218).
-    `\n     gh api -X POST repos/${repo}/labels -f name='${UNVERIFIED.name}' -f color='${UNVERIFIED.color}' -f description='${UNVERIFIED.description}' || true`,
-    `\n     gh api -X POST repos/${repo}/issues/${pr}/labels -f 'labels[]=${UNVERIFIED.name}'`,
-    '\n\nShipping first is often right — an OTA-delivered change can only be tested once it ships.',
-    ' What this changes is that it is no longer silent. Do not add the label just to get past this',
-    ' hook: if the change has not been thought about, ask the user.',
-  ].join('');
-
 const DEVICE_UNKNOWN = reason =>
   `Could not confirm whether an open device test still verifies this PR (${reason}). ` +
   'The merge gate does not read that as clear (forge#104). Approve to merge anyway, ' +
@@ -308,7 +287,12 @@ const main = async () => {
         return;
       }
       if (device.status === 'pending') {
-        decide('deny', DEVICE_REFUSAL(device));
+        decide(
+          'deny',
+          require('../skills/device-test/scripts/verification.js').deviceRefusal(
+            device
+          )
+        );
         return;
       }
     }

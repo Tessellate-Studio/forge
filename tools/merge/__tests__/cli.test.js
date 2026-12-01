@@ -102,17 +102,14 @@ describe('loadPreMerge — the checks come from the base branch', () => {
   const CONFIG = {
     preMerge: [{ name: 'keys', run: ['node', 'scripts/check.mjs', '{pr}'] }],
   };
+  let dir;
 
-  /** An origin whose master has the config and script, and a clone of it. */
-  function cloneWithBase({ config = CONFIG } = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-merge-'));
-    const origin = path.join(dir, 'origin');
-    const seed = path.join(dir, 'seed');
-    const clone = path.join(dir, 'clone');
-    git(dir, 'init', '--quiet', '--bare', '--initial-branch=master', origin);
+  /** A bare origin whose master holds the script (and the config, unless null). */
+  function origin(name, config) {
+    const seed = path.join(dir, `${name}-seed`);
+    const bare = path.join(dir, name);
+    git(dir, 'init', '--quiet', '--bare', '--initial-branch=master', bare);
     git(dir, 'init', '--quiet', '--initial-branch=master', seed);
-    git(seed, 'config', 'user.email', 't@t');
-    git(seed, 'config', 'user.name', 't');
     fs.mkdirSync(path.join(seed, 'scripts'));
     fs.writeFileSync(
       path.join(seed, 'scripts', 'check.mjs'),
@@ -126,43 +123,73 @@ describe('loadPreMerge — the checks come from the base branch', () => {
       );
     }
     git(seed, 'add', '-A');
-    git(seed, 'commit', '--quiet', '-m', 'base');
-    git(seed, 'push', '--quiet', origin, 'master');
-    git(dir, 'clone', '--quiet', origin, clone);
-    return clone;
+    git(
+      seed,
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      'commit',
+      '--quiet',
+      '-m',
+      'base'
+    );
+    git(seed, 'push', '--quiet', bare, 'master');
+    return bare;
   }
 
+  let withConfig;
+  let withoutConfig;
+  let clones = 0;
+  const clone = bare => {
+    clones += 1;
+    const target = path.join(dir, `clone-${clones}`);
+    git(dir, 'clone', '--quiet', bare, target);
+    return target;
+  };
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-merge-'));
+    withConfig = origin('with', CONFIG);
+    withoutConfig = origin('without', null);
+  });
+
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('reads the config from the base branch', async () => {
-    await expect(loadPreMerge(cloneWithBase(), 'master')).resolves.toEqual(
+    await expect(loadPreMerge(clone(withConfig), 'master')).resolves.toEqual(
       CONFIG.preMerge
     );
   });
 
   it('no config on the base is no checks', async () => {
-    await expect(
-      loadPreMerge(cloneWithBase({ config: null }), 'master')
-    ).resolves.toEqual([]);
-  });
-
-  it('ignores a PR branch that drops the checks: the base still has them', async () => {
-    const clone = cloneWithBase();
-    fs.writeFileSync(
-      path.join(clone, '.forge', 'merge.json'),
-      JSON.stringify({ preMerge: [] })
-    );
-    await expect(loadPreMerge(clone, 'master')).resolves.toEqual(
-      CONFIG.preMerge
+    await expect(loadPreMerge(clone(withoutConfig), 'master')).resolves.toEqual(
+      []
     );
   });
 
-  it('refuses when the local copy of a check script differs from the base', async () => {
-    const clone = cloneWithBase();
-    fs.writeFileSync(
-      path.join(clone, 'scripts', 'check.mjs'),
-      'process.exit(0) // weakened\n'
-    );
-    await expect(loadPreMerge(clone, 'master')).rejects.toThrow(
-      /scripts\/check\.mjs differs from origin\/master/
-    );
-  });
+  it.each([
+    ['drops the checks', '.forge/merge.json', JSON.stringify({ preMerge: [] })],
+    [
+      'weakens a check script',
+      'scripts/check.mjs',
+      'process.exit(0) // weakened\n',
+    ],
+    [
+      'changes a file a check imports',
+      'scripts/check.mjs',
+      'import "./helper.mjs"\n',
+    ],
+  ])(
+    'refuses a checkout that %s: the checks would run from it',
+    async (_what, file, content) => {
+      const target = clone(withConfig);
+      fs.writeFileSync(path.join(target, file), content);
+      await expect(loadPreMerge(target, 'master')).rejects.toThrow(
+        /differs from origin\/master/
+      );
+    }
+  );
 });

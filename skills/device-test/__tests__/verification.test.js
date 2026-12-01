@@ -1,5 +1,6 @@
 const {
   UNVERIFIED_LABEL,
+  deviceRefusal,
   trackedRepo,
   deviceVerification,
 } = require('../scripts/verification');
@@ -92,5 +93,27 @@ describe('deviceVerification', () => {
   it('clears a repo with no device-test queue without needing a read', () => {
     const out = deviceVerification({ repoDef: null, pr: 1 });
     expect(out.status).toBe('clear');
+  });
+});
+
+describe('deviceRefusal — one text for every gate (the hook, forge-merge)', () => {
+  const text = deviceRefusal({
+    detail: 'alate#2148 is open',
+    repo: 'o/r',
+    pr: 7,
+  });
+
+  it('names the test, and both REST steps: create the label, then add it', () => {
+    expect(text).toMatch('alate#2148 is open');
+    expect(text).toMatch(
+      `gh api -X POST repos/o/r/labels -f name='${UNVERIFIED_LABEL}'`
+    );
+    expect(text).toMatch(
+      `gh api -X POST repos/o/r/issues/7/labels -f 'labels[]=${UNVERIFIED_LABEL}'`
+    );
+  });
+
+  it('warns against adding the label only to get past the gate', () => {
+    expect(text).toMatch('Do not add the label just to get past this gate');
   });
 });

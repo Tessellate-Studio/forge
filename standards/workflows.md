@@ -273,7 +273,8 @@ script asks); runs the repo's own pre-merge checks from `.forge/merge.json`
 **as the base branch has it**, so a PR cannot drop its own checks
 (`{"preMerge": [{"name": "...", "run": ["node", "scripts/x.mjs", "{pr}"]}]}`,
 no shell, `{pr}` is the PR number and `{sha}` the head commit; any non-zero
-exit refuses, and a script that differs from the base's copy stops it);
+exit refuses; the checks run from the checkout, so it must match the
+base exactly, or the run stops before the CI wait);
 merges by REST pinned to that head; and reads the PR's state back. It prints
 one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
 12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. Per-repo merge

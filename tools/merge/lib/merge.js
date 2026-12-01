@@ -23,6 +23,9 @@
 
 'use strict';
 
+const { errorText: reason } = require('../../github-rest/lib/rest');
+const { EXIT: GATE } = require('../../checks-gate/lib/gate');
+
 const RESULT = {
   MERGED: 'MERGED',
   CLOSED: 'CLOSED',
@@ -37,15 +40,20 @@ const EXIT = {
   MERGED: 0,
   UNKNOWN: 1,
   USAGE: 2,
-  CHECKS_RED: 10,
-  NO_CHECKS: 11,
-  TIMED_OUT: 12,
+  // checks-gate's own codes, so a red gate reads the same from either tool.
+  CHECKS_RED: GATE.RED,
+  NO_CHECKS: GATE.NO_CHECKS,
+  TIMED_OUT: GATE.TIMED_OUT,
   REFUSED: 13,
   CLOSED: 14,
 };
 
-/** checks-gate's exit codes (tools/checks-gate/cli.js). 0 is green, or no CI at all. */
-const GATE_RESULT = { 10: 'CHECKS_RED', 11: 'NO_CHECKS', 12: 'TIMED_OUT' };
+/** checks-gate's non-green exits. 0 is green, or no CI at all. */
+const GATE_RESULT = {
+  [GATE.RED]: 'CHECKS_RED',
+  [GATE.NO_CHECKS]: 'NO_CHECKS',
+  [GATE.TIMED_OUT]: 'TIMED_OUT',
+};
 
 const done = (key, line, detail = '') => ({
   result: RESULT[key],
@@ -53,9 +61,6 @@ const done = (key, line, detail = '') => ({
   line: `RESULT: ${RESULT[key]} — ${line}`,
   detail,
 });
-
-const reason = error =>
-  String((error && (error.stderr || error.message)) || '').trim();
 
 /**
  * The checks a repo declares in `.forge/merge.json` (`text` is its content
@@ -109,9 +114,9 @@ function parsePreMerge(text) {
  * @param {object} o
  * @param {string} o.repo owner/name
  * @param {string} o.pr   digits
- * @param {() => Promise<object>} o.prView   rest.prView for this PR (state, headRefOid, mergeable, mergeableState, mergeCommit)
+ * @param {() => Promise<object>} o.prView   rest.prView for this PR (state, isDraft, headRefOid, baseRefName, mergeableState, mergeCommit)
  * @param {(sha: string) => Promise<{code: number, line: string}>} o.gate  checks-gate on that commit: exit code and RESULT line
- * @param {() => Promise<{status: string, detail: string}>} o.device  the device-test verification
+ * @param {() => Promise<{status: string, detail: string, refusal?: string}>} o.device  the device-test verification; `refusal` is the text to show when pending
  * @param {(start: object) => Promise<Array<{name: string, run: string[]}>>} o.loadPreMerge  the checks, from the base branch
  * @param {(check, start: object) => Promise<{code: number|null, output: string}>} o.runCheck  code null: did not start or finish
  * @param {(sha: string) => Promise<object>} o.merge  the REST merge, pinned to `sha`
@@ -129,22 +134,46 @@ async function mergePr({
   settleMs = 3000,
   log = () => {},
 }) {
-  let start;
-  try {
-    start = await prView();
-  } catch (error) {
-    return done('UNKNOWN', `could not read ${repo}#${pr}: ${reason(error)}`);
+  const label = `${repo}#${pr}`;
+  // Every PR read: the PR, or the UNKNOWN result that ends the run.
+  const view = when =>
+    prView().then(
+      pull => ({ pull }),
+      error => ({
+        fail: done(
+          'UNKNOWN',
+          `could not read ${label} ${when}: ${reason(error)}`
+        ),
+      })
+    );
+
+  const first = await view('at the start');
+  if (first.fail) {
+    return first.fail;
   }
+  const start = first.pull;
   if (start.state === 'MERGED') {
     return done('MERGED', 'already merged before this run');
   }
   if (start.state === 'CLOSED') {
-    return done('CLOSED', `${repo}#${pr} was closed without merging`);
+    return done('CLOSED', `${label} was closed without merging`);
   }
   if (start.isDraft) {
     return done(
       'REFUSED',
-      `${repo}#${pr} is a draft: marking it ready is the owner's call`
+      `${label} is a draft: marking it ready is the owner's call`
+    );
+  }
+
+  // Before the CI wait, which can take two hours: a malformed config or a
+  // stale checkout should stop the run in seconds, not after it.
+  let preMerge;
+  try {
+    preMerge = await loadPreMerge(start);
+  } catch (error) {
+    return done(
+      'UNKNOWN',
+      `could not load the pre-merge checks: ${reason(error)}`
     );
   }
 
@@ -159,13 +188,13 @@ async function mergePr({
   }
   log(gated.line);
 
+  // After the wait, not before: a device test can pass while CI runs.
   const queue = await device();
   if (queue.status === 'pending') {
     return done(
       'REFUSED',
       `${queue.detail}: nobody has seen this change pass on a device yet (forge#104)`,
-      'Run the test first (/forge:device-test), or merge before a device pass on purpose ' +
-        `and say so on the PR: gh api repos/${repo}/issues/${pr}/labels -f 'labels[]=device-unverified'`
+      queue.refusal
     );
   }
   if (queue.status !== 'clear') {
@@ -175,15 +204,6 @@ async function mergePr({
     );
   }
 
-  let preMerge;
-  try {
-    preMerge = await loadPreMerge(start);
-  } catch (error) {
-    return done(
-      'UNKNOWN',
-      `could not load the pre-merge checks: ${reason(error)}`
-    );
-  }
   for (const check of preMerge) {
     const out = await runCheck(check, start);
     // Any exit code is the check's answer; read the output to tell a refusal
@@ -205,16 +225,15 @@ async function mergePr({
   }
 
   // The checks passed on one head. A push since then is code nobody checked.
-  let head;
-  try {
-    head = await prView();
-  } catch (error) {
-    return done('UNKNOWN', `could not re-read ${repo}#${pr}: ${reason(error)}`);
+  const again = await view('after the checks');
+  if (again.fail) {
+    return again.fail;
   }
+  const head = again.pull;
   if (head.state === 'MERGED' || head.state === 'CLOSED') {
     return done(
       head.state,
-      `${repo}#${pr} was ${head.state.toLowerCase()} by someone else during this run`
+      `${label} was ${head.state.toLowerCase()} by someone else during this run`
     );
   }
   if (head.headRefOid !== start.headRefOid) {
@@ -231,20 +250,17 @@ async function mergePr({
     mergeError = reason(error);
   }
 
-  // The state decides, never the call's exit code.
-  await sleep(settleMs);
-  let end;
-  try {
-    end = await prView();
-  } catch (error) {
-    return done(
-      'UNKNOWN',
-      `the merge call returned, but the PR state could not be read: ${reason(
-        error
-      )}`,
-      mergeError
-    );
+  // The state decides, never the call's exit code. Read it at once; only a
+  // PR still open gets a moment to settle and one more read.
+  let after = await view('after the merge call');
+  if (!after.fail && after.pull.state === 'OPEN') {
+    await sleep(settleMs);
+    after = await view('after the merge call');
   }
+  if (after.fail) {
+    return { ...after.fail, detail: mergeError };
+  }
+  const end = after.pull;
   if (end.state === 'MERGED') {
     return done('MERGED', end.mergeCommit || '-');
   }

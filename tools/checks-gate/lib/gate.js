@@ -26,6 +26,16 @@
 
 const rest = require('../../github-rest/lib/rest');
 
+/** The CLI's exit codes; forge-merge maps them too, so they live here, once. */
+const EXIT = {
+  GREEN: 0,
+  INTERNAL: 1,
+  USAGE: 2,
+  RED: 10,
+  NO_CHECKS: 11,
+  TIMED_OUT: 12,
+};
+
 const RESULT = {
   GREEN: 'GREEN',
   RED: 'RED',
@@ -235,4 +245,11 @@ async function readChecks(gh, repo, pr, sha) {
   }
 }
 
-module.exports = { classifyRead, readChecks, repoHasCi, waitForChecks, RESULT };
+module.exports = {
+  classifyRead,
+  readChecks,
+  repoHasCi,
+  waitForChecks,
+  RESULT,
+  EXIT,
+};

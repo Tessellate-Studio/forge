@@ -17,9 +17,9 @@ const rest = require('../github-rest/lib/rest');
 const { mergePr, parsePreMerge, EXIT } = require('./lib/merge');
 
 const execFileAsync = promisify(execFile);
-// No call may hang the merge with no RESULT line: a gh read gets 2 minutes,
-// a repo's pre-merge check 10.
-const GH_TIMEOUT_MS = 2 * 60 * 1000;
+// No call may hang the merge with no RESULT line: a git call gets 2 minutes,
+// a repo's pre-merge check 10 (gh has the shared runner's budget).
+const GIT_TIMEOUT_MS = 2 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 
 const USAGE = `forge-merge — wait for checks, ask the device-test queue, run the repo's
@@ -33,17 +33,10 @@ Run from the repo's checkout (its .forge/merge.json lists the pre-merge checks).
 Exit: 0 merged · 10 checks red · 11 no checks · 12 timed out · 13 refused ·
 14 closed · 1 unknown · 2 usage. One RESULT line on stdout; progress on stderr.`;
 
-const gh = async (args, input) => {
-  const child = execFileAsync('gh', args, {
-    timeout: GH_TIMEOUT_MS,
-    encoding: 'utf8',
-    maxBuffer: 1 << 26,
-  });
-  if (input !== undefined) {
-    child.child.stdin.end(input);
-  }
-  return (await child).stdout;
-};
+// The shared runner: a timeout, and a read retried on a network blip
+// (forge#215), so one blip on the read after the merge does not report a
+// merge that worked as unconfirmed. The merge itself is never retried.
+const { gh } = require('../work-claim/lib/claim');
 
 function parseArgs(argv) {
   const options = { method: 'squash' };
@@ -125,7 +118,7 @@ const git = async (args, cwd) =>
   (
     await execFileAsync('git', args, {
       cwd,
-      timeout: GH_TIMEOUT_MS,
+      timeout: GIT_TIMEOUT_MS,
       encoding: 'utf8',
     })
   ).stdout;
@@ -137,39 +130,27 @@ const gitOk = (args, cwd) =>
 
 /**
  * The pre-merge checks as the BASE branch declares them, so the PR being
- * merged cannot drop or weaken its own checks. The config is read from the
- * base; every file a check names must match the base's copy in this checkout,
- * since that copy is what runs.
+ * merged cannot drop or weaken its own checks. The checks run from this
+ * checkout, so it must BE the base: tracked files identical to the fetched
+ * base commit. That covers a check's imports and config too, not only the
+ * files its command line names.
  */
 async function loadPreMerge(root, base) {
   await git(['fetch', '--quiet', 'origin', base], root);
   const baseSha = (await git(['rev-parse', 'FETCH_HEAD'], root)).trim();
-  const configRef = `${baseSha}:.forge/merge.json`;
-  const text = (await gitOk(['cat-file', '-e', configRef], root))
-    ? await git(['show', configRef], root)
-    : null;
-  const checks = parsePreMerge(text);
-  const args = [...new Set(checks.flatMap(check => check.run))];
-  const files = [];
-  for (const arg of args) {
-    if (
-      !arg.startsWith('-') &&
-      (await gitOk(['cat-file', '-e', `${baseSha}:${arg}`], root))
-    ) {
-      files.push(arg);
-    }
-  }
-  if (
-    files.length &&
-    !(await gitOk(['diff', '--quiet', baseSha, '--', ...files], root))
-  ) {
+  if (!(await gitOk(['diff', '--quiet', baseSha], root))) {
     throw new Error(
-      `this checkout's copy of ${files.join(
-        ', '
-      )} differs from origin/${base}; run forge-merge from an up-to-date ${base} checkout`
+      `this checkout differs from origin/${base} (${baseSha.slice(
+        0,
+        8
+      )}), and the checks run from it; ` +
+        `run forge-merge from an up-to-date, clean ${base} checkout`
     );
   }
-  return checks;
+  const text = await git(['show', `${baseSha}:.forge/merge.json`], root).catch(
+    () => null
+  );
+  return parsePreMerge(text);
 }
 
 /** The checkout's top folder and the repo its origin names. */
@@ -219,17 +200,18 @@ async function main() {
   }
   const {
     fetchVerification,
+    deviceRefusal,
   } = require('../../skills/device-test/scripts/verification');
   const out = await mergePr({
     repo,
     pr,
     prView: () => rest.prView(gh, repo, pr),
     gate: sha => runGate(repo, pr, sha),
-    device: () =>
-      fetchVerification(repo, pr).catch(error => ({
-        status: 'unknown',
-        detail: error.message,
-      })),
+    // fetchVerification never throws: a failed read is status 'unknown'.
+    device: async () => {
+      const verdict = await fetchVerification(repo, pr);
+      return { ...verdict, refusal: deviceRefusal({ ...verdict, repo, pr }) };
+    },
     loadPreMerge: start => loadPreMerge(here.root, start.baseRefName),
     runCheck: (check, start) => {
       process.stderr.write(`pre-merge: ${check.name}\n`);

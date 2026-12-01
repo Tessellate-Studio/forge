@@ -63,7 +63,9 @@ function world(over = {}) {
       }
       return { merged: true };
     },
-    sleep: async () => {},
+    sleep: async () => {
+      calls.push('sleep');
+    },
     log: () => {},
   };
   return { deps, calls };
@@ -84,9 +86,9 @@ describe('the happy path', () => {
     expect(out.line).toBe('RESULT: MERGED — def456');
     expect(out.calls).toEqual([
       'view',
+      'load:master',
       'gate:abc123',
       'device',
-      'load:master',
       'check:log keys',
       'view',
       'merge:abc123',
@@ -133,11 +135,16 @@ describe('stops before merging', () => {
 
   it('when an open device test still verifies the PR (the merge-gate hook rule, forge#104)', async () => {
     const out = await run({
-      device: { status: 'pending', detail: 'alate#2148 is open' },
+      device: {
+        status: 'pending',
+        detail: 'alate#2148 is open',
+        refusal: 'the shared refusal text',
+      },
     });
     expect(out).toMatchObject({ result: RESULT.REFUSED, code: EXIT.REFUSED });
     expect(out.line).toMatch('alate#2148 is open');
-    expect(out.detail).toMatch(/device-unverified/);
+    // The same text the merge-gate hook shows (verification.deviceRefusal).
+    expect(out.detail).toBe('the shared refusal text');
   });
 
   it('when the device queue cannot be read: unknown is not clear', async () => {
@@ -152,6 +159,8 @@ describe('stops before merging', () => {
       loadFails: '.forge/merge.json: preMerge must be …',
     });
     expect(out.result).toBe(RESULT.UNKNOWN);
+    // Before the CI wait, not two hours after it.
+    expect(out.calls.some(c => c.startsWith('gate'))).toBe(false);
     expect(out.line).toMatch('.forge/merge.json');
     expect(out.calls.some(c => c.startsWith('merge'))).toBe(false);
   });
@@ -186,6 +195,25 @@ describe('stops before merging', () => {
 });
 
 describe('after the merge call, the state decides', () => {
+  it('reads the state at once and does not wait when it is already MERGED', async () => {
+    const out = await run({});
+    expect(out.result).toBe(RESULT.MERGED);
+    expect(out.calls).not.toContain('sleep');
+  });
+
+  it('a PR still OPEN after the call gets one pause and one more read', async () => {
+    const out = await run({
+      views: [
+        pull(),
+        pull(),
+        pull(),
+        pull({ state: 'MERGED', mergeCommit: 'late1' }),
+      ],
+    });
+    expect(out.line).toBe('RESULT: MERGED — late1');
+    expect(out.calls.slice(-3)).toEqual(['view', 'sleep', 'view']);
+  });
+
   it('a refused merge with a conflict says CONFLICTING', async () => {
     const out = await run({
       views: [
