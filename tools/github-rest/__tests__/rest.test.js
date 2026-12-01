@@ -143,6 +143,19 @@ describe('prChecks gives the rows `gh pr checks --json name,bucket` gave', () =>
     );
   });
 
+  it('with a sha, reads that commit instead: the pull ref lags a push (forge-merge pins it)', () => {
+    const sha = 'a'.repeat(40);
+    const r = run([]);
+    rest.prChecks(r, 'o/r', 9, sha);
+    const paths = r.calls.map(call =>
+      call.args.find(arg => arg.startsWith('repos/'))
+    );
+    expect(paths).toEqual([
+      `repos/o/r/commits/${sha}/check-runs?per_page=100`,
+      `repos/o/r/commits/${sha}/status`,
+    ]);
+  });
+
   it.each([
     ['completed', 'success', 'pass'],
     ['completed', 'neutral', 'pass'],

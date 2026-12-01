@@ -45,6 +45,8 @@ const USAGE = `checks-gate — exit 0 only when a PR's checks are green (or its 
 
   --repo              <owner/name>  required
   --pr                <number>      required
+  --sha               <40 hex>      read the checks of this commit, not the
+                                    PR's head ref (forge-merge pins its merge)
   --poll              <seconds>     between reads            (default ${DEFAULTS.poll})
   --register-timeout  <seconds>     for any check to start   (default ${DEFAULTS.registerTimeout})
   --timeout           <seconds>     for all checks to finish (default ${DEFAULTS.timeout})
@@ -201,7 +203,8 @@ async function main() {
   }
   if (
     !/^[\w.-]+\/[\w.-]+$/.test(options.repo || '') ||
-    !/^\d+$/.test(options.pr || '')
+    !/^\d+$/.test(options.pr || '') ||
+    (options.sha !== undefined && !/^[0-9a-f]{40}$/.test(options.sha))
   ) {
     process.stderr.write(
       `--repo <owner/name> and --pr <number> are required\n\n${USAGE}\n`
@@ -220,7 +223,7 @@ async function main() {
   const hasCi = await readRepoHasCi(options.repo, options.pr);
   announce(label, seconds, hasCi);
   const outcome = await waitForChecks({
-    read: () => readChecks(gh, options.repo, options.pr),
+    read: () => readChecks(gh, options.repo, options.pr, options.sha),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
     pollMs: seconds.poll * 1000,

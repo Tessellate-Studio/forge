@@ -226,9 +226,9 @@ async function waitForChecks({
  *
  * @param {(args: string[]) => Promise<{stdout: string, stderr: string, code: number}>} gh
  */
-async function readChecks(gh, repo, pr) {
+async function readChecks(gh, repo, pr, sha) {
   try {
-    const rows = await rest.prChecks(rest.throwing(gh), repo, pr);
+    const rows = await rest.prChecks(rest.throwing(gh), repo, pr, sha);
     return { stdout: rows.length ? JSON.stringify(rows) : '', stderr: '' };
   } catch (error) {
     return { stdout: '', stderr: rest.errorText(error) };

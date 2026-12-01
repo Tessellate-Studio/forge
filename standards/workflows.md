@@ -266,15 +266,18 @@ for, in every repo.** Run it from the repo's checkout:
 node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
 ```
 
-In order, it: waits for CI through checks-gate; asks the device-test queue
-(the hook cannot see a merge made inside a script, so the script asks); runs
-the repo's own pre-merge checks from `.forge/merge.json`
+In order, it: refuses a draft (marking it ready is the owner's call); waits
+for CI through checks-gate, on the exact head commit it will merge; asks the
+device-test queue (the hook cannot see a merge made inside a script, so the
+script asks); runs the repo's own pre-merge checks from `.forge/merge.json`
+**as the base branch has it**, so a PR cannot drop its own checks
 (`{"preMerge": [{"name": "...", "run": ["node", "scripts/x.mjs", "{pr}"]}]}`,
-no shell, `{pr}` is the PR number); merges by REST pinned to the head SHA it
-checked; and reads the PR's state back. It prints one `RESULT:` line: exit 0
-`MERGED` · 10 checks red · 11 no checks · 12 timed out · 13 `REFUSED` ·
-14 `CLOSED` · 1 `UNKNOWN`. Per-repo merge scripts (alate's
-`merge-on-green.sh`) are retired through it: shadow 3 merges, then remove.
+no shell, `{pr}` is the PR number and `{sha}` the head commit; any non-zero
+exit refuses, and a script that differs from the base's copy stops it);
+merges by REST pinned to that head; and reads the PR's state back. It prints
+one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
+12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. Per-repo merge
+scripts (alate's `merge-on-green.sh`) are retired through it: shadow 3 merges, then remove.
 
 **`gh pr merge --auto` is banned outright**, and this paragraph used to
 recommend it — "arm it at PR-open, don't babysit it". That advice was wrong and

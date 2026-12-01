@@ -14,10 +14,13 @@ const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 
 const rest = require('../github-rest/lib/rest');
-const { mergePr, readPreMerge, EXIT } = require('./lib/merge');
+const { mergePr, parsePreMerge, EXIT } = require('./lib/merge');
 
 const execFileAsync = promisify(execFile);
-const COULD_NOT_RUN = 2;
+// No call may hang the merge with no RESULT line: a gh read gets 2 minutes,
+// a repo's pre-merge check 10.
+const GH_TIMEOUT_MS = 2 * 60 * 1000;
+const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 
 const USAGE = `forge-merge — wait for checks, ask the device-test queue, run the repo's
 pre-merge checks, merge by REST, and confirm from the PR's state.
@@ -32,6 +35,7 @@ Exit: 0 merged · 10 checks red · 11 no checks · 12 timed out · 13 refused ·
 
 const gh = async (args, input) => {
   const child = execFileAsync('gh', args, {
+    timeout: GH_TIMEOUT_MS,
     encoding: 'utf8',
     maxBuffer: 1 << 26,
   });
@@ -58,7 +62,7 @@ function parseArgs(argv) {
 }
 
 /** checks-gate, run as it is: its RESULT line and exit code. Its progress passes through. */
-function runGate(repo, pr) {
+function runGate(repo, pr, sha) {
   return new Promise(resolve => {
     const child = spawn(
       process.execPath,
@@ -68,6 +72,8 @@ function runGate(repo, pr) {
         repo,
         '--pr',
         pr,
+        '--sha',
+        sha,
       ],
       { stdio: ['ignore', 'pipe', 'inherit'] }
     );
@@ -88,20 +94,26 @@ function runGate(repo, pr) {
   });
 }
 
-/** One pre-merge check, no shell; `{pr}` becomes the PR number. */
-async function runCheck(check, pr, cwd) {
-  const [cmd, ...args] = check.run.map(a => a.replace(/\{pr\}/g, pr));
+/**
+ * One pre-merge check, no shell: `{pr}` becomes the PR number, `{sha}` the
+ * head commit being merged. `code` is null when it did not start (ENOENT) or
+ * did not finish (killed at the timeout).
+ */
+async function runCheck(check, { pr, sha, cwd, timeout = CHECK_TIMEOUT_MS }) {
+  const [cmd, ...args] = check.run.map(arg =>
+    arg.replace(/\{pr\}/g, pr).replace(/\{sha\}/g, sha)
+  );
   try {
     const { stdout, stderr } = await execFileAsync(cmd, args, {
       cwd,
+      timeout,
       encoding: 'utf8',
       maxBuffer: 1 << 24,
     });
     return { code: 0, output: `${stdout}${stderr}`.trim() };
   } catch (error) {
     return {
-      // A check that could not start at all (ENOENT) is "could not run", not a refusal.
-      code: typeof error.code === 'number' ? error.code : COULD_NOT_RUN,
+      code: typeof error.code === 'number' ? error.code : null,
       output: `${error.stdout || ''}${
         error.stderr || error.message || ''
       }`.trim(),
@@ -109,14 +121,63 @@ async function runCheck(check, pr, cwd) {
   }
 }
 
+const git = async (args, cwd) =>
+  (
+    await execFileAsync('git', args, {
+      cwd,
+      timeout: GH_TIMEOUT_MS,
+      encoding: 'utf8',
+    })
+  ).stdout;
+const gitOk = (args, cwd) =>
+  git(args, cwd).then(
+    () => true,
+    () => false
+  );
+
+/**
+ * The pre-merge checks as the BASE branch declares them, so the PR being
+ * merged cannot drop or weaken its own checks. The config is read from the
+ * base; every file a check names must match the base's copy in this checkout,
+ * since that copy is what runs.
+ */
+async function loadPreMerge(root, base) {
+  await git(['fetch', '--quiet', 'origin', base], root);
+  const baseSha = (await git(['rev-parse', 'FETCH_HEAD'], root)).trim();
+  const configRef = `${baseSha}:.forge/merge.json`;
+  const text = (await gitOk(['cat-file', '-e', configRef], root))
+    ? await git(['show', configRef], root)
+    : null;
+  const checks = parsePreMerge(text);
+  const args = [...new Set(checks.flatMap(check => check.run))];
+  const files = [];
+  for (const arg of args) {
+    if (
+      !arg.startsWith('-') &&
+      (await gitOk(['cat-file', '-e', `${baseSha}:${arg}`], root))
+    ) {
+      files.push(arg);
+    }
+  }
+  if (
+    files.length &&
+    !(await gitOk(['diff', '--quiet', baseSha, '--', ...files], root))
+  ) {
+    throw new Error(
+      `this checkout's copy of ${files.join(
+        ', '
+      )} differs from origin/${base}; run forge-merge from an up-to-date ${base} checkout`
+    );
+  }
+  return checks;
+}
+
 /** The checkout's top folder and the repo its origin names. */
 async function checkout() {
-  const git = async args =>
-    (await execFileAsync('git', args, { encoding: 'utf8' })).stdout.trim();
   try {
-    const root = await git(['rev-parse', '--show-toplevel']);
+    const root = (await git(['rev-parse', '--show-toplevel'])).trim();
     const origin = rest.repoFromRemote(
-      await git(['remote', 'get-url', 'origin'])
+      (await git(['remote', 'get-url', 'origin'])).trim()
     );
     return { root, origin };
   } catch {
@@ -148,7 +209,7 @@ async function main() {
   // The repo's checks run in its own checkout. Run elsewhere, they would be
   // another repo's checks, or none: refuse rather than merge unchecked.
   const here = await checkout();
-  if (here.origin !== repo) {
+  if ((here.origin || '').toLowerCase() !== repo.toLowerCase()) {
     process.stdout.write(
       `RESULT: UNKNOWN — run forge-merge from a checkout of ${repo} (this one is ${
         here.origin || 'not a git checkout'
@@ -156,14 +217,6 @@ async function main() {
     );
     return EXIT.UNKNOWN;
   }
-  let preMerge;
-  try {
-    preMerge = readPreMerge(here.root);
-  } catch (error) {
-    process.stdout.write(`RESULT: UNKNOWN — ${error.message}\n`);
-    return EXIT.UNKNOWN;
-  }
-
   const {
     fetchVerification,
   } = require('../../skills/device-test/scripts/verification');
@@ -171,16 +224,16 @@ async function main() {
     repo,
     pr,
     prView: () => rest.prView(gh, repo, pr),
-    gate: () => runGate(repo, pr),
+    gate: sha => runGate(repo, pr, sha),
     device: () =>
       fetchVerification(repo, pr).catch(error => ({
         status: 'unknown',
         detail: error.message,
       })),
-    preMerge,
-    runCheck: check => {
+    loadPreMerge: start => loadPreMerge(here.root, start.baseRefName),
+    runCheck: (check, start) => {
       process.stderr.write(`pre-merge: ${check.name}\n`);
-      return runCheck(check, pr, here.root);
+      return runCheck(check, { pr, sha: start.headRefOid, cwd: here.root });
     },
     merge: sha => rest.prMerge(gh, repo, pr, { method, sha }),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -202,4 +255,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { parseArgs, runCheck };
+module.exports = { parseArgs, runCheck, loadPreMerge };

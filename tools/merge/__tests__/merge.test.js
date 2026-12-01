@@ -5,12 +5,13 @@
 // then confirm from the PR's STATE, never an exit code. Every dependency is
 // injected, so nothing here reaches GitHub.
 
-const { mergePr, RESULT, EXIT, readPreMerge } = require('../lib/merge');
+const { mergePr, RESULT, EXIT, parsePreMerge } = require('../lib/merge');
 
 const pull = (over = {}) => ({
   number: 7,
   state: 'OPEN',
   headRefOid: 'abc123',
+  baseRefName: 'master',
   mergeable: true,
   ...over,
 });
@@ -34,15 +35,21 @@ function world(over = {}) {
       }
       return v;
     },
-    gate: async () => {
-      calls.push('gate');
+    gate: async sha => {
+      calls.push(`gate:${sha}`);
       return over.gate || { code: 0, line: 'RESULT: GREEN — 3/3 passed' };
     },
     device: async () => {
       calls.push('device');
       return over.device || { status: 'clear', detail: 'no open device test' };
     },
-    preMerge: over.preMerge || [],
+    loadPreMerge: async start => {
+      calls.push(`load:${start.baseRefName}`);
+      if (over.loadFails) {
+        throw new Error(over.loadFails);
+      }
+      return over.preMerge || [];
+    },
     runCheck: async check => {
       calls.push(`check:${check.name}`);
       return over.runCheck ? over.runCheck(check) : { code: 0, output: '' };
@@ -77,8 +84,9 @@ describe('the happy path', () => {
     expect(out.line).toBe('RESULT: MERGED — def456');
     expect(out.calls).toEqual([
       'view',
-      'gate',
+      'gate:abc123',
       'device',
+      'load:master',
       'check:log keys',
       'view',
       'merge:abc123',
@@ -100,6 +108,8 @@ describe('stops before merging', () => {
       'closed without merging',
     ],
     [{ views: [new Error('HTTP 404')] }, RESULT.UNKNOWN, 'could not read'],
+    // Promoting a draft is the owner's call: stop now, not after a 2 h wait.
+    [{ views: [pull({ isDraft: true })] }, RESULT.REFUSED, 'draft'],
   ])('on the PR state %#', async (over, result, words) => {
     const out = await run(over);
     expect(out.result).toBe(result);
@@ -115,7 +125,9 @@ describe('stops before merging', () => {
   ])('on checks-gate exit %i', async (code, result) => {
     const out = await run({ gate: { code, line: 'RESULT: something' } });
     expect(out.result).toBe(result);
-    expect(out.line).toMatch('RESULT: something');
+    // forge-merge's own words on the RESULT line; checks-gate's line is detail.
+    expect(out.line).toMatch(`RESULT: ${result} — `);
+    expect(out.detail).toBe('RESULT: something');
     expect(out.calls).not.toContain('device');
   });
 
@@ -135,7 +147,16 @@ describe('stops before merging', () => {
     expect(out.result).toBe(RESULT.UNKNOWN);
   });
 
-  it('when a repo check refuses (exit 1), with its output', async () => {
+  it('when the checks cannot be loaded from the base branch: unknown, not none', async () => {
+    const out = await run({
+      loadFails: '.forge/merge.json: preMerge must be …',
+    });
+    expect(out.result).toBe(RESULT.UNKNOWN);
+    expect(out.line).toMatch('.forge/merge.json');
+    expect(out.calls.some(c => c.startsWith('merge'))).toBe(false);
+  });
+
+  it('when a repo check refuses (non-zero exit), with its output', async () => {
     const out = await run({
       preMerge: [{ name: 'log keys', run: ['node', 'x.mjs', '{pr}'] }],
       runCheck: () => ({ code: 1, output: 'key 2026-11-30c taken on master' }),
@@ -145,10 +166,20 @@ describe('stops before merging', () => {
     expect(out.detail).toMatch('taken on master');
   });
 
-  it('when a repo check could not run (any other exit): unknown', async () => {
+  it('any non-zero exit refuses (a crash exits 1 too), with the output to tell them apart', async () => {
     const out = await run({
       preMerge: [{ name: 'log keys', run: ['node', 'x.mjs'] }],
       runCheck: () => ({ code: 3, output: 'gh failed' }),
+    });
+    expect(out.result).toBe(RESULT.REFUSED);
+    expect(out.line).toMatch('exit 3');
+    expect(out.detail).toBe('gh failed');
+  });
+
+  it('a check that could not start or finish (no exit code) is unknown', async () => {
+    const out = await run({
+      preMerge: [{ name: 'log keys', run: ['nope'] }],
+      runCheck: () => ({ code: null, output: 'spawn nope ENOENT' }),
     });
     expect(out.result).toBe(RESULT.UNKNOWN);
   });
@@ -184,40 +215,43 @@ describe('after the merge call, the state decides', () => {
     expect(out.line).toMatch('head moved');
     expect(out.calls.some(c => c.startsWith('merge'))).toBe(false);
   });
+
+  it.each([
+    ['CLOSED', RESULT.CLOSED],
+    ['MERGED', RESULT.MERGED],
+  ])(
+    'closed or merged by someone else during the wait (%s): no merge call',
+    async (state, result) => {
+      const out = await run({ views: [pull(), pull({ state })] });
+      expect(out.result).toBe(result);
+      expect(out.line).toMatch('during this run');
+      expect(out.calls.some(c => c.startsWith('merge'))).toBe(false);
+    }
+  );
 });
 
-describe('readPreMerge — the repo declares its own checks (.forge/merge.json)', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
-  const repoWith = json => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-merge-'));
-    if (json !== undefined) {
-      fs.mkdirSync(path.join(dir, '.forge'));
-      fs.writeFileSync(
-        path.join(dir, '.forge', 'merge.json'),
-        typeof json === 'string' ? json : JSON.stringify(json)
-      );
-    }
-    return dir;
-  };
-
+describe('parsePreMerge — the repo declares its own checks (.forge/merge.json)', () => {
   it('no file is no checks', () => {
-    expect(readPreMerge(repoWith())).toEqual([]);
+    expect(parsePreMerge(null)).toEqual([]);
   });
 
   it('reads named argument lists', () => {
     const checks = [
       { name: 'log keys', run: ['node', 'scripts/log-key-clash.mjs', '{pr}'] },
     ];
-    expect(readPreMerge(repoWith({ preMerge: checks }))).toEqual(checks);
+    expect(parsePreMerge(JSON.stringify({ preMerge: checks }))).toEqual(checks);
   });
 
   it.each([
     ['{not json'],
-    [{ preMerge: [{ name: 'x', run: 'node a.mjs' }] }],
-    [{ preMerge: [{ run: ['node'] }] }],
-  ])('refuses a malformed file rather than skipping its checks: %j', json => {
-    expect(() => readPreMerge(repoWith(json))).toThrow(/\.forge\/merge\.json/);
+    ['null'],
+    ['[]'],
+    [JSON.stringify({ preMerge: [{ name: 'x', run: 'node a.mjs' }] })],
+    [JSON.stringify({ preMerge: [{ run: ['node'] }] })],
+    // A misspelt key would otherwise read as "no checks": a silent pass.
+    [JSON.stringify({ premerge: [{ name: 'x', run: ['node'] }] })],
+    [JSON.stringify({})],
+  ])('refuses a malformed file rather than skipping its checks: %s', text => {
+    expect(() => parsePreMerge(text)).toThrow(/\.forge\/merge\.json/);
   });
 });
