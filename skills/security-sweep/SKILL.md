@@ -675,7 +675,7 @@ origin/master` pins the branch to whatever `origin/master` was _at that
 - Verify "no patch exists" with `npm view <pkg> version` before ever writing it down
 - Count distinct advisories (objects in `via`), not npm's headline number
 - The disposition log is mandatory — it's the audit trail. Use each app's existing file
-- Every auto-merge goes through safe-merge, which writes the auto-ship log row — on exit `11`, add the row by hand
+- Every auto-merge goes through safe-merge, which writes the auto-ship log row — on exit `1`, read the PR's state before retrying (the merge may have landed); on exit `11`, add the row by hand
 - When in doubt about classification, route to 2b (tracked issue) — false negatives are worse than false positives
 - Clean up every branch this sweep created (Step 6) — and NEVER `git branch -D` one without first confirming its PR reads `MERGED`
 - Restore each checkout to the branch you found it on when the sweep finishes

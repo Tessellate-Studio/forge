@@ -437,7 +437,7 @@ Everything built here ships to **test/preview** (OTA to the `preview` channel), 
    `Closes #<n>`.
 7. **Release the claim:** `wip release <repo>#<n>`, whether the build merged,
    stalled or was left open for the user.
-8. **Log:** safe-merge writes the auto-ship-log row on exit `0`. On exit `11` (merged, append failed) add it by hand to `Tessellate-Studio/litmus` auto-ship-log.md (default branch `main`):
+8. **Log:** safe-merge writes the auto-ship-log row on exit `0`. On exit `1` the merge's outcome could not be read: read the PR's state (`gh api repos/<owner>/<repo>/pulls/<n> --jq .merged`) before retrying or reporting it, since it may have merged. On exit `11` (merged, append failed) add it by hand to `Tessellate-Studio/litmus` auto-ship-log.md (default branch `main`):
    `| <date> | roadmap-pulse | <repo> | PR #<n> | <1-line what> | P0 auto-build |`
 
 **Cap at 2 items per run.** If more than 2 items qualify, build the top 2 by score. The rest stay in the priority list for next week (or the user picks them up manually).

@@ -28,6 +28,7 @@ const { EXIT: GATE } = require('../../checks-gate/lib/gate');
 
 const RESULT = {
   MERGED: 'MERGED',
+  WOULD_MERGE: 'WOULD MERGE',
   CLOSED: 'CLOSED',
   CHECKS_RED: 'CHECKS RED',
   NO_CHECKS: 'NO CHECKS',
@@ -38,6 +39,7 @@ const RESULT = {
 
 const EXIT = {
   MERGED: 0,
+  WOULD_MERGE: 0,
   UNKNOWN: 1,
   USAGE: 2,
   // checks-gate's own codes, so a red gate reads the same from either tool.
@@ -55,12 +57,56 @@ const GATE_RESULT = {
   [GATE.TIMED_OUT]: 'TIMED_OUT',
 };
 
-const done = (key, line, detail = '') => ({
+// `mergedHere` is true on exactly one result: a MERGED this run's own merge
+// call made. A caller that records its merges (safe-merge's ledger) reads it.
+const done = (key, line, detail = '', mergedHere = false) => ({
+  mergedHere,
   result: RESULT[key],
   code: EXIT[key],
   line: `RESULT: ${RESULT[key]} — ${line}`,
   detail,
 });
+
+/** A PR reader for one run: the PR, or the UNKNOWN result that ends the run. */
+const readPr = (prView, label) => when =>
+  prView().then(
+    pull => ({ pull }),
+    error => ({
+      fail: done(
+        'UNKNOWN',
+        `could not read ${label} ${when}: ${reason(error)}`
+      ),
+    })
+  );
+
+/**
+ * The first step of every merge route: read the PR and stop on one that
+ * cannot be merged now. `{start}` is the PR to merge; `{fail}` ends the run.
+ * Merged or closed already: say so. A draft: refuse, because marking it
+ * ready is the owner's call (and GitHub would refuse it anyway).
+ */
+async function readStart(prView, label) {
+  const first = await readPr(prView, label)('at the start');
+  if (first.fail) {
+    return first;
+  }
+  const start = first.pull;
+  if (start.state === 'MERGED') {
+    return { fail: done('MERGED', 'already merged before this run') };
+  }
+  if (start.state === 'CLOSED') {
+    return { fail: done('CLOSED', `${label} was closed without merging`) };
+  }
+  if (start.isDraft) {
+    return {
+      fail: done(
+        'REFUSED',
+        `${label} is a draft: marking it ready is the owner's call`
+      ),
+    };
+  }
+  return { start };
+}
 
 /**
  * The checks a repo declares in `.forge/merge.json` (`text` is its content
@@ -133,37 +179,14 @@ async function mergePr({
   sleep,
   settleMs = 3000,
   log = () => {},
+  dryRun = false,
 }) {
   const label = `${repo}#${pr}`;
-  // Every PR read: the PR, or the UNKNOWN result that ends the run.
-  const view = when =>
-    prView().then(
-      pull => ({ pull }),
-      error => ({
-        fail: done(
-          'UNKNOWN',
-          `could not read ${label} ${when}: ${reason(error)}`
-        ),
-      })
-    );
-
-  const first = await view('at the start');
-  if (first.fail) {
-    return first.fail;
+  const opened = await readStart(prView, label);
+  if (opened.fail) {
+    return opened.fail;
   }
-  const start = first.pull;
-  if (start.state === 'MERGED') {
-    return done('MERGED', 'already merged before this run');
-  }
-  if (start.state === 'CLOSED') {
-    return done('CLOSED', `${label} was closed without merging`);
-  }
-  if (start.isDraft) {
-    return done(
-      'REFUSED',
-      `${label} is a draft: marking it ready is the owner's call`
-    );
-  }
+  const { start } = opened;
 
   // Before the CI wait, which can take two hours: a malformed config or a
   // stale checkout should stop the run in seconds, not after it.
@@ -224,6 +247,38 @@ async function mergePr({
     }
   }
 
+  return pinnedMerge({
+    repo,
+    pr,
+    sha: start.headRefOid,
+    prView,
+    merge,
+    sleep,
+    settleMs,
+    dryRun,
+  });
+}
+
+/**
+ * The last step of every merge route (forge-merge, safe-merge: forge#227).
+ * Given the commit the checks passed on: re-read the PR (closed, merged, or
+ * a newer head: stop), merge exactly that commit, then let the PR's STATE
+ * decide, never the call's exit code (alate 2026-09-07: one merge reported
+ * both ways). Returns the same {result, code, line, detail} as mergePr.
+ */
+async function pinnedMerge({
+  repo,
+  pr,
+  sha,
+  prView,
+  merge,
+  sleep,
+  settleMs = 3000,
+  dryRun = false,
+}) {
+  const label = `${repo}#${pr}`;
+  const view = readPr(prView, label);
+
   // The checks passed on one head. A push since then is code nobody checked.
   const again = await view('after the checks');
   if (again.fail) {
@@ -236,16 +291,20 @@ async function mergePr({
       `${label} was ${head.state.toLowerCase()} by someone else during this run`
     );
   }
-  if (head.headRefOid !== start.headRefOid) {
+  if (head.headRefOid !== sha) {
     return done(
       'REFUSED',
-      `the head moved from ${start.headRefOid} to ${head.headRefOid} after the checks; run again`
+      `the head moved from ${sha} to ${head.headRefOid} after the checks; run again`
     );
   }
-
+  // Every gate has answered: a dry run (a shadow next to another route,
+  // alate#2175) stops here, at the one step that changes anything.
+  if (dryRun) {
+    return done('WOULD_MERGE', sha);
+  }
   let mergeError = '';
   try {
-    await merge(head.headRefOid);
+    await merge(sha);
   } catch (error) {
     mergeError = reason(error);
   }
@@ -262,9 +321,19 @@ async function mergePr({
   }
   const end = after.pull;
   if (end.state === 'MERGED') {
-    return done('MERGED', end.mergeCommit || '-');
+    // Ours only if our call succeeded: a call that failed while the PR
+    // merged is someone else's merge (or one we cannot claim).
+    return done('MERGED', end.mergeCommit || '-', mergeError, !mergeError);
   }
   if (end.state === 'OPEN') {
+    // A push landed after the re-read, so GitHub refused the pinned merge.
+    if (end.headRefOid !== sha) {
+      return done(
+        'REFUSED',
+        'the head moved during the merge call; run again',
+        mergeError
+      );
+    }
     const mergeable =
       end.mergeableState === 'dirty'
         ? 'CONFLICTING'
@@ -282,4 +351,11 @@ async function mergePr({
   );
 }
 
-module.exports = { mergePr, parsePreMerge, RESULT, EXIT };
+module.exports = {
+  mergePr,
+  readStart,
+  pinnedMerge,
+  parsePreMerge,
+  RESULT,
+  EXIT,
+};

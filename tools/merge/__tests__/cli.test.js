@@ -23,6 +23,12 @@ describe('parseArgs', () => {
     expect(parseArgs(['--repo', 'o/r', '--force']).unknown).toBe('--force');
   });
 
+  it('reads --dry-run', () => {
+    expect(parseArgs(['--repo', 'o/r', '--pr', '5', '--dry-run']).dryRun).toBe(
+      true
+    );
+  });
+
   it('reads --help', () => {
     expect(parseArgs(['--help']).help).toBe(true);
   });
