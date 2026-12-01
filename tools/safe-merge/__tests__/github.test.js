@@ -22,7 +22,7 @@ describe('readCi', () => {
           )
         : ok('{"statuses":[]}');
     });
-    await expect(readCi(gh, 'o/r', 3)).resolves.toEqual({
+    await expect(readCi(gh, 'o/r', 'c'.repeat(40))).resolves.toEqual({
       ok: true,
       checks: [{ name: 'test', bucket: 'fail' }],
     });
@@ -33,7 +33,7 @@ describe('readCi', () => {
     const gh = jest.fn(async args =>
       args.some(a => /check-runs/.test(a)) ? ok('') : ok('{"statuses":[]}')
     );
-    await readCi(gh, 'o/r', 3, sha);
+    await readCi(gh, 'o/r', sha);
     const paths = gh.mock.calls.map(([args]) =>
       args.find(a => a.startsWith('repos/'))
     );
@@ -42,9 +42,17 @@ describe('readCi', () => {
     );
   });
 
+  it('with no commit, reads nothing: never the lagging pull ref', async () => {
+    const gh = jest.fn();
+    await expect(readCi(gh, 'o/r', undefined)).resolves.toMatchObject({
+      ok: false,
+    });
+    expect(gh).not.toHaveBeenCalled();
+  });
+
   it("a failed read says so, with gh's error", async () => {
     await expect(
-      readCi(async () => failed('HTTP 502'), 'o/r', 3)
+      readCi(async () => failed('HTTP 502'), 'o/r', 'c'.repeat(40))
     ).resolves.toEqual({ ok: false, detail: 'HTTP 502' });
   });
 });

@@ -38,7 +38,7 @@
 const { spawn } = require('child_process');
 const { readCi, readFiles } = require('./lib/github');
 const rest = require('../github-rest/lib/rest');
-const { pinnedMerge } = require('../merge/lib/merge');
+const { readStart, pinnedMerge } = require('../merge/lib/merge');
 const { mergeOutcome } = require('./lib/outcome');
 const {
   routeFix,
@@ -132,8 +132,8 @@ const gh = (args, input) => run('gh', args, input);
 // ---------------------------------------------------------------------------
 
 /** CI. Fetch only — the bucket-to-status rules live in summariseChecks, where they are tested. */
-async function observeCi(repo, pr, sha) {
-  const read = await readCi(gh, repo, pr, sha);
+async function observeCi(repo, sha) {
+  const read = await readCi(gh, repo, sha);
   if (!read.ok) {
     return {
       status: 'unknown',
@@ -337,25 +337,31 @@ function usageError(message) {
  * a merged PR with no breadcrumb is a different situation from a refusal, and
  * the two must not be reported the same way.
  */
-async function mergeAndRecord(options, sha) {
-  const run = rest.throwing(gh);
+/** A merge step's result that is not this run's merge: report it, and the exit it maps to. */
+function notMerged(result) {
+  process.stdout.write(`\n${result.line}\n`);
+  if (result.detail) {
+    process.stderr.write(`${result.detail}\n`);
+  }
+  return mergeOutcome(result) === 'unknown' ? EXIT.INTERNAL : EXIT.REFUSED;
+}
+
+async function mergeAndRecord(options, sha, prView) {
   const merged = await pinnedMerge({
     repo: options.repo,
     pr: options.pr,
     sha,
-    prView: () => rest.prView(run, options.repo, options.pr),
+    prView,
     merge: pinned =>
-      rest.prMerge(run, options.repo, options.pr, { sha: pinned }),
+      rest.prMerge(rest.throwing(gh), options.repo, options.pr, {
+        sha: pinned,
+      }),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
   });
-  process.stdout.write(`\n${merged.line}\n`);
-  const outcome = mergeOutcome(merged);
-  if (outcome !== 'record') {
-    if (merged.detail) {
-      process.stderr.write(`${merged.detail}\n`);
-    }
-    return outcome === 'unknown' ? EXIT.INTERNAL : EXIT.REFUSED;
+  if (mergeOutcome(merged) !== 'record') {
+    return notMerged(merged);
   }
+  process.stdout.write(`\n${merged.line}\n`);
 
   const today = new Date().toISOString().slice(0, 10);
   const prLink = `[#${options.pr}](https://github.com/${options.repo}/pull/${options.pr})`;
@@ -402,28 +408,22 @@ async function main() {
     return usageError('--declare must be exactly "guard" or "rewrite"');
   }
 
-  // The head commit, read once: CI is read on it, and only it is merged.
-  let head;
-  try {
-    const pull = await rest.prView(rest.throwing(gh), options.repo, options.pr);
-    if (pull.state !== 'OPEN') {
-      process.stdout.write(
-        `${options.repo}#${options.pr} is ${pull.state}: nothing to merge.\n`
-      );
-      return EXIT.REFUSED;
-    }
-    head = pull.headRefOid;
-  } catch (error) {
-    process.stderr.write(
-      `could not read ${options.repo}#${options.pr}: ${rest.errorText(error)}\n`
-    );
-    return EXIT.INTERNAL;
-  }
-  const diff = await observeDiff(options.repo, options.pr);
-  const [ci, cooldown, deviceVerification] = await Promise.all([
-    observeCi(options.repo, options.pr, head),
-    observeCooldown(options.repo, diff ? diff.productionFiles : []),
+  // The head commit, read once (the same first step as forge-merge): CI is
+  // read on it, and only it is merged. The reads that do not need it run
+  // alongside.
+  const prView = () => rest.prView(rest.throwing(gh), options.repo, options.pr);
+  const [opened, diff, deviceVerification] = await Promise.all([
+    readStart(prView, `${options.repo}#${options.pr}`),
+    observeDiff(options.repo, options.pr),
     fetchVerification(options.repo, options.pr),
+  ]);
+  if (opened.fail) {
+    return notMerged(opened.fail);
+  }
+  const head = opened.start.headRefOid;
+  const [ci, cooldown] = await Promise.all([
+    observeCi(options.repo, head),
+    observeCooldown(options.repo, diff ? diff.productionFiles : []),
   ]);
   const verdict = routeFix({
     diff,
@@ -445,7 +445,7 @@ async function main() {
     return EXIT.MERGED;
   }
 
-  return mergeAndRecord(options, head);
+  return mergeAndRecord(options, head, prView);
 }
 
 main()

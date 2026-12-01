@@ -55,7 +55,10 @@ const GATE_RESULT = {
   [GATE.TIMED_OUT]: 'TIMED_OUT',
 };
 
-const done = (key, line, detail = '') => ({
+// `mergedHere` is true on exactly one result: a MERGED this run's own merge
+// call made. A caller that records its merges (safe-merge's ledger) reads it.
+const done = (key, line, detail = '', mergedHere = false) => ({
+  mergedHere,
   result: RESULT[key],
   code: EXIT[key],
   line: `RESULT: ${RESULT[key]} — ${line}`,
@@ -73,6 +76,35 @@ const readPr = (prView, label) => when =>
       ),
     })
   );
+
+/**
+ * The first step of every merge route: read the PR and stop on one that
+ * cannot be merged now. `{start}` is the PR to merge; `{fail}` ends the run.
+ * Merged or closed already: say so. A draft: refuse, because marking it
+ * ready is the owner's call (and GitHub would refuse it anyway).
+ */
+async function readStart(prView, label) {
+  const first = await readPr(prView, label)('at the start');
+  if (first.fail) {
+    return first;
+  }
+  const start = first.pull;
+  if (start.state === 'MERGED') {
+    return { fail: done('MERGED', 'already merged before this run') };
+  }
+  if (start.state === 'CLOSED') {
+    return { fail: done('CLOSED', `${label} was closed without merging`) };
+  }
+  if (start.isDraft) {
+    return {
+      fail: done(
+        'REFUSED',
+        `${label} is a draft: marking it ready is the owner's call`
+      ),
+    };
+  }
+  return { start };
+}
 
 /**
  * The checks a repo declares in `.forge/merge.json` (`text` is its content
@@ -147,25 +179,11 @@ async function mergePr({
   log = () => {},
 }) {
   const label = `${repo}#${pr}`;
-  const view = readPr(prView, label);
-
-  const first = await view('at the start');
-  if (first.fail) {
-    return first.fail;
+  const opened = await readStart(prView, label);
+  if (opened.fail) {
+    return opened.fail;
   }
-  const start = first.pull;
-  if (start.state === 'MERGED') {
-    return done('MERGED', 'already merged before this run');
-  }
-  if (start.state === 'CLOSED') {
-    return done('CLOSED', `${label} was closed without merging`);
-  }
-  if (start.isDraft) {
-    return done(
-      'REFUSED',
-      `${label} is a draft: marking it ready is the owner's call`
-    );
-  }
+  const { start } = opened;
 
   // Before the CI wait, which can take two hours: a malformed config or a
   // stale checkout should stop the run in seconds, not after it.
@@ -263,14 +281,10 @@ async function pinnedMerge({
   }
   const head = again.pull;
   if (head.state === 'MERGED' || head.state === 'CLOSED') {
-    // Not this run's merge: a caller that records its merges must not.
-    return {
-      ...done(
-        head.state,
-        `${label} was ${head.state.toLowerCase()} by someone else during this run`
-      ),
-      mergedHere: false,
-    };
+    return done(
+      head.state,
+      `${label} was ${head.state.toLowerCase()} by someone else during this run`
+    );
   }
   if (head.headRefOid !== sha) {
     return done(
@@ -297,15 +311,13 @@ async function pinnedMerge({
   }
   const end = after.pull;
   if (end.state === 'MERGED') {
-    return { ...done('MERGED', end.mergeCommit || '-'), mergedHere: true };
+    // Ours only if our call succeeded: a call that failed while the PR
+    // merged is someone else's merge (or one we cannot claim).
+    return done('MERGED', end.mergeCommit || '-', mergeError, !mergeError);
   }
   if (end.state === 'OPEN') {
-    // A pinned merge GitHub refused because a push landed after the re-read.
-    if (
-      /head branch was modified|sha.*(?:does not match|mismatch)/i.test(
-        mergeError
-      )
-    ) {
+    // A push landed after the re-read, so GitHub refused the pinned merge.
+    if (end.headRefOid !== sha) {
       return done(
         'REFUSED',
         'the head moved during the merge call; run again',
@@ -329,4 +341,11 @@ async function pinnedMerge({
   );
 }
 
-module.exports = { mergePr, pinnedMerge, parsePreMerge, RESULT, EXIT };
+module.exports = {
+  mergePr,
+  readStart,
+  pinnedMerge,
+  parsePreMerge,
+  RESULT,
+  EXIT,
+};

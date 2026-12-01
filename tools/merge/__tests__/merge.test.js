@@ -7,6 +7,7 @@
 
 const {
   mergePr,
+  readStart,
   pinnedMerge,
   RESULT,
   EXIT,
@@ -334,7 +335,7 @@ describe('pinnedMerge — the step both merge routes share', () => {
     expect(out.calls).toEqual(['view']);
   });
 
-  it('a merge call that errors while the PR merged is MERGED', async () => {
+  it("a merge call that errors while the PR merged is MERGED, but not this run's merge", async () => {
     const out = await step(
       [pull(), pull({ state: 'MERGED', mergeCommit: 'm2' })],
       {
@@ -342,6 +343,7 @@ describe('pinnedMerge — the step both merge routes share', () => {
       }
     );
     expect(out.result).toBe(RESULT.MERGED);
+    expect(out.mergedHere).toBe(false);
   });
 
   it('marks whose merge it was: this run, or someone else meanwhile (no ledger row for that)', async () => {
@@ -370,5 +372,24 @@ describe('pinnedMerge — the step both merge routes share', () => {
     expect(out.result).toBe(RESULT.REFUSED);
     expect(out.line).toMatch('PR still OPEN (mergeable: BLOCKED)');
     expect(out.calls).toContain('sleep');
+  });
+});
+
+describe('readStart — the first step both merge routes share', () => {
+  const start = view => readStart(async () => view, 'o/r#7');
+
+  it('gives the PR to merge when it is open and not a draft', async () => {
+    await expect(start(pull())).resolves.toEqual({ start: pull() });
+  });
+
+  it.each([
+    [pull({ state: 'MERGED' }), RESULT.MERGED, 'already merged'],
+    [pull({ state: 'CLOSED' }), RESULT.CLOSED, 'closed without merging'],
+    [pull({ isDraft: true }), RESULT.REFUSED, 'draft'],
+  ])('stops on %#', async (view, result, words) => {
+    const { fail } = await start(view);
+    expect(fail.result).toBe(result);
+    expect(fail.line).toMatch(words);
+    expect(fail.mergedHere).toBe(false);
   });
 });

@@ -9,15 +9,18 @@
 const rest = require('../../github-rest/lib/rest');
 
 /**
- * The PR's checks as `{name, bucket}` rows, or why they could not be read.
- * With `sha`, the checks of that commit: the one safe-merge will merge
- * (forge#227), since the pull ref lags a push.
+ * The checks of commit `sha` as `{name, bucket}` rows, or why they could not
+ * be read. Always a commit, never the pull ref: `sha` is the one safe-merge
+ * will merge, and the pull ref lags a push (forge#227).
  */
-async function readCi(gh, repo, pr, sha) {
+async function readCi(gh, repo, sha) {
+  if (!sha) {
+    return { ok: false, detail: 'no commit to read the checks of' };
+  }
   try {
     return {
       ok: true,
-      checks: await rest.prChecks(rest.throwing(gh), repo, pr, sha),
+      checks: await rest.prChecks(rest.throwing(gh), repo, null, sha),
     };
   } catch (error) {
     return { ok: false, detail: rest.errorText(error) };
@@ -32,9 +35,5 @@ async function readFiles(gh, repo, pr) {
     return null;
   }
 }
-
-// The merge itself is not here: it goes through the step forge-merge uses
-// (tools/merge/lib/merge.js pinnedMerge), pinned to the checked commit and
-// confirmed by the PR's state (forge#227).
 
 module.exports = { readCi, readFiles };
