@@ -18,26 +18,11 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const DIRS = ['skills', 'standards', 'references', 'templates'];
-// `gh api graphql` is refused in a cloud session as well.
-const PORCELAIN =
-  /\bgh\s+(?:(?:pr|issue|label|repo|search|release)\s+[a-z-]+|api\s+graphql\b)/;
-const SPAN_PORCELAIN =
-  /`gh\s+(?:(?:pr|issue|label|repo|search|release)\s+[a-z-]+|api\s+graphql\b)[^`]*`/g;
+const { PORCELAIN_COMMAND, walk } = require('../lib/porcelain');
 
-function markdownFiles(dir) {
-  if (!fs.existsSync(dir)) {
-    return [];
-  }
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      return ['node_modules', '__tests__', '__fixtures__'].includes(entry.name)
-        ? []
-        : markdownFiles(full);
-    }
-    return entry.name.endsWith('.md') ? [full] : [];
-  });
-}
+const PORCELAIN = new RegExp(String.raw`\b${PORCELAIN_COMMAND}`);
+const SPAN_PORCELAIN = new RegExp(`\`${PORCELAIN_COMMAND}[^\`]*\``, 'g');
+const markdownFiles = dir => walk(dir, name => name.endsWith('.md'));
 
 /** Every porcelain command a markdown text tells someone to run. */
 function offenders(text, where = 'text') {

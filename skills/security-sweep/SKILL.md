@@ -80,7 +80,7 @@ For each app in scope:
    ```bash
    gh api --paginate "repos/<owner/repo>/pulls?state=open&per_page=100" \
      --jq '.[] | select(.user.login == "dependabot[bot]") | {number, title, created_at, labels: [.labels[].name]}'
-   gh api repos/<owner/repo>/dependabot/alerts --paginate \
+   gh api "repos/<owner/repo>/dependabot/alerts?per_page=100" --paginate \
      -q '.[] | select(.state=="open") | .dependency.package.name'
    ```
    The alert list is what Step 2 below uses to tell a security-driven bump
@@ -129,7 +129,7 @@ For each app in scope:
    itself; the test suite is what actually verifies it.)
 4. **Merge confirmed-safe candidates** through the sanctioned merge route (see
    Step 2a below) — `checks-gate` then merge, or `safe-merge` — never a bare
-   `gh pr merge`. <!-- porcelain-ok: a prohibition -->
+   `gh pr merge`. <!-- porcelain-ok: prohibition -->
 5. **Close non-necessary PRs** — the default for a major or a broken bump with
    no open alert behind it, per Step 2. Comment before closing, every time —
    a silent close is indistinguishable from GitHub losing the PR:
@@ -250,7 +250,7 @@ the safe pass that would have taken the fix.
 ### 1b. Dependabot alerts
 
 ```bash
-gh api repos/<github-repo>/dependabot/alerts --paginate \
+gh api "repos/<github-repo>/dependabot/alerts?per_page=100" --paginate \
   -q '.[] | select(.state=="open") | {number, severity: .security_advisory.severity, package: .dependency.package.name, ecosystem: .dependency.package.ecosystem, scope: .dependency.scope, summary: .security_advisory.summary}'
 ```
 
@@ -382,7 +382,7 @@ These are safe to fix automatically:
      `needs-input`, and name the failed condition in the summary · `11`
      merged but the log row failed — add it by hand. Gate on its own exit
      status, never through a pipe. **Never `--auto`, and never a bare
-     `gh pr merge`**: this runs unattended, and an unreviewed dependency bump <!-- porcelain-ok: a prohibition -->
+     `gh pr merge`**: this runs unattended, and an unreviewed dependency bump <!-- porcelain-ok: prohibition -->
      is how alate#203 took `/api/ai` down. (Routed here 2026-09-10, forge#86 —
      it used to merge on the gated watch, which waited for CI but skipped the
      cooldown, the device check and the ledger.) See
@@ -659,7 +659,7 @@ origin/master` pins the branch to whatever `origin/master` was _at that
 > loom commit on a branch created from a two-day-old base while the real work
 > sat on local `main`. Before opening the PR, confirm the branch actually
 > contains your commit (`git log --oneline -1 <branch>`) and that the PR's file
-> list matches what you intended (`gh api --paginate repos/<owner/repo>/pulls/<n>/files --jq '.[].filename'`). If the base
+> list matches what you intended (`gh api --paginate "repos/<owner/repo>/pulls/<n>/files?per_page=100" --jq '.[].filename'`). If the base
 > drifted, fast-forward the branch onto your commit rather than force-resetting
 > it.
 

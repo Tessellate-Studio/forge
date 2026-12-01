@@ -27,18 +27,18 @@ This file is the operational manual for Step 1 of the roadmap-pulse workflow —
 
 **The check, cheapest first:**
 
-1. `closedByPullRequestsReferences` (already in the list call) holds a **merged** PR while the issue is still open. That PR said `Closes #N` and merged, but the close didn't happen (merged into a non-default branch, for example).
+1. `closedByPullRequestsReferences` holds a **merged** PR while the issue is still open. REST has no such field, so read it from the timeline (step 2), and only for the issues one search names: `gh api -X GET --paginate search/issues -f q="repo:<owner>/<repo> is:issue is:open linked:pr" -f per_page=100 --jq '.items[].number'`. One call per repo instead of a timeline read per open issue. That PR said `Closes #N` and merged, but the close didn't happen (merged into a non-default branch, for example).
 2. The issue timeline has a `cross-referenced` event from a merged PR:
    ```bash
-   gh api "repos/<owner>/<repo>/issues/<N>/timeline" --paginate \
+   gh api "repos/<owner>/<repo>/issues/<N>/timeline?per_page=100" --paginate \
      --jq '.[] | select(.event=="cross-referenced") | .source.issue | select(.pull_request.merged_at != null) | "\(.number) \(.title) \(.pull_request.merged_at)"'
    ```
    A cross-reference is only a mention. Read the PR before concluding it shipped the item.
 3. The squash-merge grep below, with a distinctive phrase from the issue title, against `origin/<default>`.
 
 **Verdict:** post **one** evidence comment, starting with the hidden marker `<!-- pulse:suspect-shipped -->` (template: `rewrite-patterns.md` → "Issue rewrites"). On later runs, **edit** that comment rather than posting another. Find it with
-`gh api "repos/<owner>/<repo>/issues/<N>/comments" --paginate --jq '.[] | select(.body | contains("pulse:suspect-shipped")) | .id'`
-and update it with `gh api -X PATCH "repos/<owner>/<repo>/issues/comments/<id>" -f body=…`. List the issue under "Close these?". A manual run closes it with `--reason completed` and the proof, once the owner confirms.
+`gh api "repos/<owner>/<repo>/issues/<N>/comments?per_page=100" --paginate --jq '.[] | select(.body | contains("pulse:suspect-shipped")) | .id'`
+and update it with `gh api -X PATCH "repos/<owner>/<repo>/issues/comments/<id>" -f body=…`. List the issue under "Close these?". A manual run closes it with `state_reason=completed` and the proof, once the owner confirms.
 
 The partial-implementation gotcha below applies in full: if only part shipped, the verdict is "narrow the body", not "close".
 

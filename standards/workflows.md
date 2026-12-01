@@ -53,7 +53,7 @@ artifact, **extend the one that exists — never build a parallel one.**
   description), and `tools/labels/bootstrap.js` creates them. Anything that
   tells someone to create or apply a label reads it from there
   (`labelSpec(name)`); `tools/labels/__tests__/registry.test.js` fails CI on a
-  `gh label create` / `--add-label` (or their REST forms) for a name the registry does not have, or <!-- porcelain-ok: names what the guard reads -->
+  `gh label create` / `--add-label` (or their REST forms) for a name the registry does not have, or <!-- porcelain-ok: hook reads -->
   in a colour it does not use. No label other than a P label wears a P
   colour, so priority reads at a glance.
 - **Claims** are the 🚧 work claim. A new kind of ownership is a field on it
@@ -95,17 +95,19 @@ readiness is a real call, `gh api rate_limit` (forge#202).
 | `gh pr edit N --add-label device-unverified` · `gh issue edit` | `gh api -X POST repos/R/issues/N/labels -f 'labels[]=device-unverified'` |
 | `gh pr comment N` · `gh issue comment N` | `gh api repos/R/issues/N/comments -f body=…` |
 | `gh issue create …` | `gh api repos/R/issues -f title=… -f body=… -f 'labels[]=device-test'` |
-| `gh issue list -l device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open" --jq '.[] \| select(.pull_request \| not)'` |
+| `gh issue list -l device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open&per_page=100" --jq '.[] \| select(.pull_request \| not)'` |
 | `gh issue close N --reason …` | `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` |
-| `gh label list` · `create` · `edit` · `delete` | `gh api --paginate repos/R/labels` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
+| `gh label list` · `create` · `edit` · `delete` | `gh api --paginate "repos/R/labels?per_page=100"` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
 
 <!-- porcelain-ok-end -->
 
 The text agents follow is REST too (forge#220): no skill, standard or
 reference gives a porcelain command to run.
 `tools/github-rest/__tests__/porcelain-docs.test.js` fails CI on one in a code
-block or a code span. A line that names one on purpose (a prohibition, a dated
-incident) says `porcelain-ok: <why>` in an HTML comment.
+block or a code span. A line that names one on purpose says so in an HTML
+comment, `<!-- porcelain-ok: <why> -->`, with one of five reasons:
+`prohibition`, `refused form`, `history`, `hook reads` (what a hook matches)
+or `laptop` (a form only the laptop can run).
 
 The litmus device lock (retired 2026-09-25) is the example: a second claim
 format in a second place, doing a job the existing claim did with one field.
@@ -265,7 +267,7 @@ node "${CLAUDE_PLUGIN_ROOT}/tools/safe-merge/cli.js" --repo <owner/name> --pr <n
 # persistence and migration paths to a human (forge#87).
 ```
 
-**`gh pr merge --auto` is banned outright**, and this paragraph used to <!-- porcelain-ok: a prohibition -->
+**`gh pr merge --auto` is banned outright**, and this paragraph used to <!-- porcelain-ok: prohibition -->
 recommend it — "arm it at PR-open, don't babysit it". That advice was wrong and
 shipped unverified merges for months. GitHub's auto-merge blocks only on
 REQUIRED status checks; no repo in this org has any (the private ones cannot,
@@ -276,15 +278,15 @@ queued. `hooks/merge-gate.mjs` now denies the flag, so the old advice is not
 merely stale — it is unrunnable.
 
 **Gate the merge on the check command's OWN exit status — never through a
-pipe.** `gh pr checks N --watch | tail` reports tail's exit code, not the <!-- porcelain-ok: history of the old route -->
+pipe.** `gh pr checks N --watch | tail` reports tail's exit code, not the <!-- porcelain-ok: history -->
 checks', so `&& gh pr merge` fires even when a check failed. Same trap:
 `npm audit | tail; echo $?`. Correct shape:
 `node …/checks-gate/cli.js --repo R --pr N && gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash`
-(the REST merge: `gh pr merge` fails in a cloud session, "GitHub from code: <!-- porcelain-ok: names the refused form -->
+(the REST merge: `gh pr merge` fails in a cloud session, "GitHub from code: <!-- porcelain-ok: refused form -->
 REST only"). (Precedent:
 2026-07-25, forge PR #22 merged past a red Security Scan exactly this way.)
 
-**Gate on `checks-gate`, not on `gh pr checks --watch`.** `--watch`'s exit code <!-- porcelain-ok: history of the old route -->
+**Gate on `checks-gate`, not on `gh pr checks --watch`.** `--watch`'s exit code <!-- porcelain-ok: history -->
 is non-zero for more than a failed check, so it reads as red when nothing
 failed. alate, 2026-09-09/10: alate#752 ran seconds after `gh pr create`, and <!-- porcelain-ok: history -->
 `--watch` failed at once on "no checks reported"; alate#791 had seven checks
@@ -309,7 +311,7 @@ stays a human call.
 **[enforced] A hook refuses an ungated merge — this is no longer only prose.**
 `hooks/merge-gate.mjs` runs on `PreToolUse` for `Bash` and `PowerShell` and
 denies the tool call outright unless the command is one of the two sanctioned
-routes: the `safe-merge` CLI, or `checks-gate` (or a `gh pr checks … --watch`) <!-- porcelain-ok: the form the hook still accepts -->
+routes: the `safe-merge` CLI, or `checks-gate` (or a `gh pr checks … --watch`) <!-- porcelain-ok: hook reads -->
 gated to the merge by a single `&&` with its own exit status intact. It also refuses `--auto` and
 `--admin` unconditionally, and refuses `;` / `||` sequencing, which does not
 gate at all (`||` merges precisely _because_ the check failed). The other two
@@ -322,7 +324,7 @@ Three things worth knowing about it:
 - **It constrains the agent, not you.** `PreToolUse` sees the model's tool calls
   only; your own terminal and the GitHub UI are untouched.
 - **It reads command position, not raw text.** Quoted spans are blanked before
-  matching, so a commit message or a doc that mentions `gh pr merge --auto` is <!-- porcelain-ok: describes what the hook ignores -->
+  matching, so a commit message or a doc that mentions `gh pr merge --auto` is <!-- porcelain-ok: hook reads -->
   prose, not an argument. A gate that blocked its own documentation would be
   something to route around rather than satisfy.
 - **It fails closed.** A command that is merge-shaped but cannot be classified
@@ -397,7 +399,7 @@ rule had been prose, and each PR's CI was green against a master that no
 longer existed.
 
 **What this does not catch:** a merge that skips checks-gate — the
-`gh pr checks --watch && gh pr merge` form the hook still accepts, or the <!-- porcelain-ok: the form the hook still accepts -->
+`gh pr checks --watch && gh pr merge` form the hook still accepts, or the <!-- porcelain-ok: hook reads -->
 GitHub UI — in the window before the sweep posts. Use checks-gate.
 
 ## Local gates stay light — the runner is the authoritative gate
@@ -533,7 +535,7 @@ have, so run it before relying on a form. The old `critical` / `high` /
 relabelling.
 
 **Colours live in `tools/labels/lib/labels.js` only** — never hand-pick one in
-`gh label create` or its REST form; run bootstrap instead, which also re-colours drifted labels. <!-- porcelain-ok: a prohibition -->
+`gh label create` or its REST form; run bootstrap instead, which also re-colours drifted labels. <!-- porcelain-ok: prohibition -->
 The palette (owner ruling 2026-09-25) is earthy, muted and bright mixed, one
 colour per label, and a family shares a hue: `P0`–`P3` run brick → sand, the
 device-test queue is browns, and every `needs-*` label is a muted grey-purple
@@ -594,11 +596,11 @@ forge predates the tool, do the same by hand: list the open issues
 check for a duplicate, then `gh api repos/<repo>/issues -f title=… -f body=… -f 'labels[]=<P>' -f 'labels[]=<type>'`
 with every label in the create call (one write, one notification).
 
-**A missing label breaks the create.** `gh issue create` refuses a label the <!-- porcelain-ok: names the refused form -->
+**A missing label breaks the create.** `gh issue create` refuses a label the <!-- porcelain-ok: refused form -->
 repo does not have, and the REST create mints a stray label with that name
 instead, so neither is safe in a repo with no `P1` label; not every repo has the
 set yet (litmus had none on 2026-09-19). Before filing into a repo for the
-first time, check `gh api --paginate repos/<repo>/labels --jq '.[].name'`. Missing → run
+first time, check `gh api --paginate "repos/<repo>/labels?per_page=100" --jq '.[].name'`. Missing → run
 `tools/labels/bootstrap.js --repo <repo>` (idempotent). If that isn't possible,
 file with the labels that do exist plus `needs-triage`, and say which P it
 should carry in the body. Never drop the issue because a label is missing:
@@ -1091,7 +1093,7 @@ marker from this fixed set:
   bug fix must never read like a feature or a chore. *Precedent: a chat about
   the alate#1898 fix (PR #1903) gave no sign it was a bug.*
 - **Enforced on PR bodies** (forge#211). `hooks/report-markers.mjs` refuses
-  a `gh pr create` / `gh pr edit`, or a REST create or edit of `repos/…/pulls` (forge#220), whose body has no marker or has a top-level <!-- porcelain-ok: names what the hook reads -->
+  a `gh pr create` / `gh pr edit`, or a REST create or edit of `repos/…/pulls` (forge#220), whose body has no marker or has a top-level <!-- porcelain-ok: hook reads -->
   point without one. It is a plugin hook, so it fires in every session, chip
   and subagent where forge is enabled, not only ones that read this file.
 - **Nudged on chat reports.** `hooks/reply-markers.mjs` (Stop) reads the
@@ -1472,7 +1474,7 @@ test is the **parent**. It does not wait on the issue, and it does not poll it:
 2. **Check the drain's ticket once, about an hour after the next train slot**
    (the trains run 13:00 and 23:30 IST, so about 14:00 and 00:30), by a
    one-shot scheduled wake-up, not a loop and not a Monitor on the issue:
-   `gh api repos/<repo>/issues/<n> --jq '{state, labels: [.labels[].name]}'` and `gh api --paginate repos/<repo>/issues/<n>/comments`, and read what the drain
+   `gh api repos/<repo>/issues/<n> --jq '{state, labels: [.labels[].name]}'` and `gh api --paginate "repos/<repo>/issues/<n>/comments?per_page=100"`, and read what the drain
    posted since the hand-off. Nothing posted yet: say so and check again after
    the next slot; the train may not have run, and a poll in between finds
    nothing the schedule does not.

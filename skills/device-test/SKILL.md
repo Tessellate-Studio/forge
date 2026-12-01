@@ -254,7 +254,7 @@ untested for no stated reason.
    - **Without `--paginate` you get only the first 100**, and the ones you
      lose are the newest — exactly what a drain needs. `queue-lib.js` already
      paginates; it is hand-rolled `gh api` calls inside a session that forget.
-   - **`gh api`, not `gh issue list --json`** — the latter fails outright on <!-- porcelain-ok: names the refused form -->
+   - **`gh api`, not `gh issue list --json`** — the latter fails outright on <!-- porcelain-ok: refused form -->
      gh 2.98.0 ("invalid character '{' after object key") for every field
      combination, taking the whole fetch down, and a cloud session refuses
      it in any case (GraphQL, forge#220).

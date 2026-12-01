@@ -59,59 +59,73 @@ function writtenInCommand(command, target) {
   return n ? n[2] : null;
 }
 
-/** The body a REST PR call carries: inline, a heredoc, `@file`, or `--input` JSON. */
-function extractRestBody(command) {
-  const fromFile = (target, json) => {
-    const written = writtenInCommand(command, target);
-    if (written === null) {
-      return json ? { file: target, json: true } : { file: target };
-    }
-    if (!json) {
-      return { text: written };
-    }
-    try {
-      return { text: String(JSON.parse(written).body || '') };
-    } catch {
-      return null;
-    }
-  };
-  const input = command.match(/\s--input\s+("([^"]+)"|'([^']+)'|(\S+))/);
-  if (input) {
-    return fromFile(input[2] || input[3] || input[4], true);
+/** A file argument, quoted either way or bare: the path is the first group that matched. */
+const FILE_ARG = String.raw`("([^"]+)"|'([^']+)'|(\S+))`;
+const fileArg = m => m[2] || m[3] || m[4];
+
+/** The PR body in a `gh api … --input` JSON payload. */
+const bodyFromJson = text => String(JSON.parse(text).body || '');
+
+/**
+ * A body read from a file. The hook runs BEFORE the command, so a file the
+ * same command writes (`cat > "$TEMP/pr.md" <<'EOF' … EOF`) does not exist
+ * yet, or is a stale copy another session left there: judge the text being
+ * written instead.
+ */
+function fileBody(command, target, json = false) {
+  const written = writtenInCommand(command, target);
+  if (written === null) {
+    return json ? { file: target, json: true } : { file: target };
   }
-  const atFile = command.match(
-    /\s(?:-F|--field)\s+['"]?body=@("([^"]+)"|'([^']+)'|([^\s'"]+))/
-  );
-  if (atFile) {
-    return fromFile(atFile[2] || atFile[3] || atFile[4], false);
+  if (!json) {
+    return { text: written };
   }
-  const flag = String.raw`\s(?:-f|-F|--field|--raw-field)\s+`;
+  try {
+    return { text: bodyFromJson(written) };
+  } catch {
+    return null;
+  }
+}
+
+/** Inline body text after `lead` (a regex source): a heredoc, or a quoted string. */
+function inlineBody(command, lead) {
   const heredoc = command.match(
     new RegExp(
-      `${flag}body="\\$\\(cat <<-?\\s*'?(\\w+)'?\\s*\\n([\\s\\S]*?)\\n\\s*\\1\\s*\\n?\\)"`
+      `${lead}"\\$\\(cat <<-?\\s*'?(\\w+)'?\\s*\\n([\\s\\S]*?)\\n\\s*\\1\\s*\\n?\\)"`
     )
   );
   if (heredoc) {
     return { text: heredoc[2] };
   }
-  const dq = command.match(
-    new RegExp(
-      `${flag}(?:body="((?:[^"\\\\]|\\\\.)*)"|"body=((?:[^"\\\\]|\\\\.)*)")`
-    )
-  );
+  const dq = command.match(new RegExp(`${lead}"((?:[^"\\\\]|\\\\.)*)"`));
   if (dq) {
-    return {
-      text: (dq[1] ?? dq[2]).replace(/\\n/g, '\n').replace(/\\"/g, '"'),
-    };
+    return { text: dq[1].replace(/\\n/g, '\n').replace(/\\"/g, '"') };
   }
-  const sq = command.match(
-    new RegExp(`${flag}(?:body='([^']*)'|'body=([^']*)')`)
+  const sq = command.match(new RegExp(`${lead}'([^']*)'`));
+  return sq ? { text: sq[1] } : null;
+}
+
+/** The body a REST PR call carries: `--input` JSON, `body=@file`, or inline text. */
+function extractRestBody(command) {
+  const input = command.match(new RegExp(String.raw`\s--input\s+${FILE_ARG}`));
+  if (input) {
+    return fileBody(command, fileArg(input), true);
+  }
+  const atFile = command.match(
+    /\s(?:-F|--field)\s+['"]?body=@("([^"]+)"|'([^']+)'|([^\s'"]+))/
   );
-  if (sq) {
-    return { text: sq[1] ?? sq[2] };
+  if (atFile) {
+    return fileBody(command, fileArg(atFile));
   }
-  const bare = command.match(new RegExp(`${flag}body=(\\S+)`));
-  return bare ? { text: bare[1] } : null;
+  // `-f "body=…"` is the same argument as `-f body="…"`: read one shape.
+  const normal = command.replace(
+    /(\s(?:-f|-F|--field|--raw-field)\s+)(["'])body=/g,
+    '$1body=$2'
+  );
+  return inlineBody(
+    normal,
+    String.raw`\s(?:-f|-F|--field|--raw-field)\s+body=`
+  );
 }
 
 /** Pull the body text, or a body-file path, out of the command. */
@@ -120,32 +134,12 @@ function extractBody(command) {
     return extractRestBody(command);
   }
   const file = command.match(
-    /\s(?:--body-file|-F)[\s=]+("([^"]+)"|'([^']+)'|(\S+))/
+    new RegExp(String.raw`\s(?:--body-file|-F)[\s=]+${FILE_ARG}`)
   );
   if (file) {
-    const target = file[2] || file[3] || file[4];
-
-    // The hook runs BEFORE the command, so a body file the same command writes
-    // (`cat > "$TEMP/pr.md" <<'EOF' … EOF`) does not exist yet, or is a stale
-    // copy another session left there. Judge the text being written instead.
-    const written = writtenInCommand(command, target);
-    return written === null ? { file: target } : { text: written };
+    return fileBody(command, fileArg(file));
   }
-  const heredoc = command.match(
-    /\s(?:--body|-b)[\s=]+"\$\(cat <<-?\s*'?(\w+)'?\s*\n([\s\S]*?)\n\s*\1\s*\n?\)"/
-  );
-  if (heredoc) {
-    return { text: heredoc[2] };
-  }
-  const dq = command.match(/\s(?:--body|-b)[\s=]+"((?:[^"\\]|\\.)*)"/);
-  if (dq) {
-    return { text: dq[1].replace(/\\n/g, '\n').replace(/\\"/g, '"') };
-  }
-  const sq = command.match(/\s(?:--body|-b)[\s=]+'([^']*)'/);
-  if (sq) {
-    return { text: sq[1] };
-  }
-  return null;
+  return inlineBody(command, String.raw`\s(?:--body|-b)[\s=]+`);
 }
 
 /**
@@ -272,6 +266,7 @@ const REPLY_NUDGE = ({ unmarked }) =>
 
 module.exports = {
   MARKERS,
+  bodyFromJson,
   isPrBodyCommand,
   extractBody,
   checkBody,

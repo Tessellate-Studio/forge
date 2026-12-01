@@ -87,8 +87,8 @@ BACKLOG file's entries: it has no file mode any more.
 
 ### The inventory
 
-Every read is `gh api` on a REST path (forge#220: `gh issue list` and <!-- porcelain-ok: names the refused form -->
-`gh api graphql` go through GraphQL, which a cloud session refuses). <!-- porcelain-ok: names the refused form -->
+Every read is `gh api` on a REST path (forge#220: `gh issue list` and <!-- porcelain-ok: refused form -->
+`gh api graphql` go through GraphQL, which a cloud session refuses). <!-- porcelain-ok: refused form -->
 The issues endpoint serves pull requests too; drop those:
 
 ```bash
@@ -114,7 +114,7 @@ object as follows:
 | `subIssuesSummary` | `.sub_issues_summary` |
 | `blockedBy.totalCount` / `blocking.totalCount` | `.issue_dependencies_summary.total_blocked_by` / `.total_blocking` |
 | `blockedBy` / `blocking` nodes | `gh api repos/<repo>/issues/N/dependencies/blocked_by` (or `/blocking`), only for issues whose count is above 0 |
-| `closedByPullRequestsReferences` | the timeline, `gh api --paginate repos/<repo>/issues/N/timeline`: a `cross-referenced` event from a merged PR, or a `closed` event with a `commit_id` |
+| `closedByPullRequestsReferences` | the timeline, `gh api --paginate "repos/<repo>/issues/N/timeline?per_page=100"`: a `cross-referenced` event from a merged PR, or a `closed` event with a `commit_id`. Read it only for the open issues `search/issues` names with `linked:pr` (`references/staleness-detection.md`), not for every issue |
 
 - **Cross-check the count, and fail the run on a mismatch.** A partial list is
   the one failure this design cannot see from inside:
@@ -128,7 +128,7 @@ object as follows:
 - **Out of scope:** every issue labelled `device-test` (a separate queue with
   its own drain, `forge:device-test`).
 - Comments are fetched only for the issues the honesty pass inspects
-  (`gh api --paginate repos/<repo>/issues/N/comments`), not for all of them.
+  (`gh api --paginate "repos/<repo>/issues/N/comments?per_page=100"`), not for all of them.
 
 **What each open issue is**, for everything below: `title` is the issue title;
 `description` is the body's `### What` section, else the first 500 characters
@@ -430,7 +430,7 @@ Everything built here ships to **test/preview** (OTA to the `preview` channel), 
    path. It skips the one-file and declaration checks, which cannot describe
    a feature, and prints them as `skipped`. Exit `10` → leave the PR open for
    the user with the printed reasons; do not retry another way. **Never
-   `--auto`, and never a bare `gh pr merge`** — this runs unattended and is <!-- porcelain-ok: a prohibition -->
+   `--auto`, and never a bare `gh pr merge`** — this runs unattended and is <!-- porcelain-ok: prohibition -->
    the largest blast radius in the system (forge#86). See
    `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Merge on green".
 6. **Close the loop.** Nothing to edit — the merge closes the issue through

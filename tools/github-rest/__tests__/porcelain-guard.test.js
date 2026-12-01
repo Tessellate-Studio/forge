@@ -25,7 +25,7 @@ const DIRS = [
   'references',
   'rubric',
 ];
-const PORCELAIN = '(?:pr|issue|label|repo|search|release)';
+const { PORCELAIN_GROUPS: PORCELAIN, walk } = require('../lib/porcelain');
 const VERB =
   '(?:view|list|checks|merge|create|edit|delete|comment|close|reopen|status|diff|ready|clone)';
 
@@ -47,33 +47,21 @@ const PATTERNS = [
   ),
   // a shell string handed to exec: execSync('gh pr …') / exec(`gh issue …`)
   new RegExp(
-    `\\bexec\\w*\\(\\s*[\`'"]gh\\s+(?:${PORCELAIN}\\s|auth\\s+status)`,
+    `\\bexec\\w*\\(\\s*[\`'"]gh\\s+(?:${PORCELAIN}\\s|auth\\s+status|api\\s+graphql\\b)`,
     'g'
   ),
   // gh auth status as an argument list
   /\[\s*['"]auth['"]\s*,\s*['"]status['"]/g,
 ];
 
-function sourceFiles(dir) {
-  if (!fs.existsSync(dir)) {
-    return [];
-  }
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      return [
-        'node_modules',
-        '__tests__',
-        '__fixtures__',
-        'test-support',
-        'tests',
-      ].includes(entry.name)
-        ? []
-        : sourceFiles(full);
-    }
-    return /\.(c|m)?js$/.test(entry.name) ? [full] : [];
-  });
-}
+const sourceFiles = dir =>
+  walk(dir, name => /\.(c|m)?js$/.test(name), [
+    'node_modules',
+    '__tests__',
+    '__fixtures__',
+    'test-support',
+    'tests',
+  ]);
 
 /**
  * Code with its comments blanked, line numbers kept. A scanner, not a regex:
@@ -158,6 +146,7 @@ describe('no gh porcelain in forge code (forge#218)', () => {
     ["gh(['auth', 'status'])"],
     ["await gh(['api', 'graphql', '-f', 'query=…'])"],
     ["await gh([\n  'api',\n  'graphql',\n])"],
+    ["execSync('gh api graphql -f query=x')"],
     // A `//` or `/*` inside a string is not a comment, and hides nothing.
     ["const u = 'x//y'; await gh(['pr', 'merge', n]);"],
     ["const g = 'src/**/*.js'; await gh(['pr', 'view', n]); const h = 'a*/b';"],
