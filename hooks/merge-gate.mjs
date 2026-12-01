@@ -210,7 +210,11 @@ const REFUSAL = detail =>
     '\n   It does NOT wait: it reads CI once and refuses on a fail, zero checks, or a check',
     '\n   still running. Run checks-gate (below) first, as its own step. It writes the',
     '\n   auto-ship ledger row itself.',
-    "\n\n2. A merge you were asked for — gate it on checks-gate's OWN exit status:",
+    "\n\n2. A merge you were asked for — forge-merge, run from the repo's checkout:",
+    '\n   node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>',
+    "\n   It waits for CI, asks the device-test queue, runs the repo's .forge/merge.json checks,",
+    "\n   merges by REST and confirms from the PR's state (forge#222).",
+    "\n   Or gate a REST merge on checks-gate's OWN exit status:",
     '\n   node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh api -X PUT repos/<owner/name>/pulls/<n>/merge -f merge_method=squash',
     '\n   It waits for checks to appear and retries a failed read, so a network blip is not "red".',
     "\n   Never pipe it: `| tail` hands `&&` tail's exit code, not the checks'.",
@@ -270,7 +274,8 @@ const main = async () => {
       `Refused: the merge gate could not classify this command (${
         err?.message ?? 'unknown error'
       }). ` +
-        'This fails closed on purpose. Merge through safe-merge, or through ' +
+        'This fails closed on purpose. Merge through safe-merge, ' +
+        '`node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>`, or ' +
         '`node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh api -X PUT repos/<owner/name>/pulls/<n>/merge -f merge_method=squash`.'
     );
     return;

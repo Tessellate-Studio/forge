@@ -1,0 +1,223 @@
+// forge-merge: one merge command for every repo (forge#222).
+//
+// Wait for checks (checks-gate), ask the device-test queue, run the repo's
+// own pre-merge checks, merge by REST pinned to the head that was checked,
+// then confirm from the PR's STATE, never an exit code. Every dependency is
+// injected, so nothing here reaches GitHub.
+
+const { mergePr, RESULT, EXIT, readPreMerge } = require('../lib/merge');
+
+const pull = (over = {}) => ({
+  number: 7,
+  state: 'OPEN',
+  headRefOid: 'abc123',
+  mergeable: true,
+  ...over,
+});
+
+/** A world where every step passes; each test changes one thing. */
+function world(over = {}) {
+  const calls = [];
+  const views = over.views || [
+    pull(),
+    pull(),
+    pull({ state: 'MERGED', mergeCommit: 'def456' }),
+  ];
+  let viewAt = 0;
+  const deps = {
+    prView: async () => {
+      calls.push('view');
+      const v = views[Math.min(viewAt, views.length - 1)];
+      viewAt += 1;
+      if (v instanceof Error) {
+        throw v;
+      }
+      return v;
+    },
+    gate: async () => {
+      calls.push('gate');
+      return over.gate || { code: 0, line: 'RESULT: GREEN — 3/3 passed' };
+    },
+    device: async () => {
+      calls.push('device');
+      return over.device || { status: 'clear', detail: 'no open device test' };
+    },
+    preMerge: over.preMerge || [],
+    runCheck: async check => {
+      calls.push(`check:${check.name}`);
+      return over.runCheck ? over.runCheck(check) : { code: 0, output: '' };
+    },
+    merge: async sha => {
+      calls.push(`merge:${sha}`);
+      if (over.mergeFails) {
+        throw Object.assign(new Error(over.mergeFails), {
+          stderr: over.mergeFails,
+        });
+      }
+      return { merged: true };
+    },
+    sleep: async () => {},
+    log: () => {},
+  };
+  return { deps, calls };
+}
+
+const run = async over => {
+  const { deps, calls } = world(over);
+  const out = await mergePr({ repo: 'o/r', pr: '7', ...deps });
+  return { ...out, calls };
+};
+
+describe('the happy path', () => {
+  it('gates, checks the device queue, runs the repo checks, merges pinned to the checked head, confirms by state', async () => {
+    const out = await run({
+      preMerge: [{ name: 'log keys', run: ['node', 'x.mjs', '{pr}'] }],
+    });
+    expect(out).toMatchObject({ result: RESULT.MERGED, code: EXIT.MERGED });
+    expect(out.line).toBe('RESULT: MERGED — def456');
+    expect(out.calls).toEqual([
+      'view',
+      'gate',
+      'device',
+      'check:log keys',
+      'view',
+      'merge:abc123',
+      'view',
+    ]);
+  });
+});
+
+describe('stops before merging', () => {
+  it.each([
+    [
+      { views: [pull({ state: 'MERGED', mergeCommit: 'm' })] },
+      RESULT.MERGED,
+      'already merged before this run',
+    ],
+    [
+      { views: [pull({ state: 'CLOSED' })] },
+      RESULT.CLOSED,
+      'closed without merging',
+    ],
+    [{ views: [new Error('HTTP 404')] }, RESULT.UNKNOWN, 'could not read'],
+  ])('on the PR state %#', async (over, result, words) => {
+    const out = await run(over);
+    expect(out.result).toBe(result);
+    expect(out.line).toMatch(words);
+    expect(out.calls.some(c => c.startsWith('merge'))).toBe(false);
+  });
+
+  it.each([
+    [10, RESULT.CHECKS_RED],
+    [11, RESULT.NO_CHECKS],
+    [12, RESULT.TIMED_OUT],
+    [1, RESULT.UNKNOWN],
+  ])('on checks-gate exit %i', async (code, result) => {
+    const out = await run({ gate: { code, line: 'RESULT: something' } });
+    expect(out.result).toBe(result);
+    expect(out.line).toMatch('RESULT: something');
+    expect(out.calls).not.toContain('device');
+  });
+
+  it('when an open device test still verifies the PR (the merge-gate hook rule, forge#104)', async () => {
+    const out = await run({
+      device: { status: 'pending', detail: 'alate#2148 is open' },
+    });
+    expect(out).toMatchObject({ result: RESULT.REFUSED, code: EXIT.REFUSED });
+    expect(out.line).toMatch('alate#2148 is open');
+    expect(out.detail).toMatch(/device-unverified/);
+  });
+
+  it('when the device queue cannot be read: unknown is not clear', async () => {
+    const out = await run({
+      device: { status: 'unknown', detail: 'HTTP 502' },
+    });
+    expect(out.result).toBe(RESULT.UNKNOWN);
+  });
+
+  it('when a repo check refuses (exit 1), with its output', async () => {
+    const out = await run({
+      preMerge: [{ name: 'log keys', run: ['node', 'x.mjs', '{pr}'] }],
+      runCheck: () => ({ code: 1, output: 'key 2026-11-30c taken on master' }),
+    });
+    expect(out.result).toBe(RESULT.REFUSED);
+    expect(out.line).toMatch('log keys');
+    expect(out.detail).toMatch('taken on master');
+  });
+
+  it('when a repo check could not run (any other exit): unknown', async () => {
+    const out = await run({
+      preMerge: [{ name: 'log keys', run: ['node', 'x.mjs'] }],
+      runCheck: () => ({ code: 3, output: 'gh failed' }),
+    });
+    expect(out.result).toBe(RESULT.UNKNOWN);
+  });
+});
+
+describe('after the merge call, the state decides', () => {
+  it('a refused merge with a conflict says CONFLICTING', async () => {
+    const out = await run({
+      views: [
+        pull(),
+        pull(),
+        pull({ mergeable: false, mergeableState: 'dirty' }),
+      ],
+      mergeFails: 'HTTP 405: Pull Request is not mergeable',
+    });
+    expect(out.result).toBe(RESULT.REFUSED);
+    expect(out.line).toBe(
+      'RESULT: REFUSED — PR still OPEN (mergeable: CONFLICTING)'
+    );
+    expect(out.detail).toMatch('HTTP 405');
+  });
+
+  it('a merge call that errored but merged is MERGED (the state, not the exit code)', async () => {
+    const out = await run({ mergeFails: 'local branch delete failed' });
+    expect(out.result).toBe(RESULT.MERGED);
+  });
+
+  it('the head moved after the checks: the pinned merge refuses and says so', async () => {
+    const out = await run({
+      views: [pull(), pull({ headRefOid: 'new999' }), pull()],
+    });
+    expect(out.result).toBe(RESULT.REFUSED);
+    expect(out.line).toMatch('head moved');
+    expect(out.calls.some(c => c.startsWith('merge'))).toBe(false);
+  });
+});
+
+describe('readPreMerge — the repo declares its own checks (.forge/merge.json)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const repoWith = json => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-merge-'));
+    if (json !== undefined) {
+      fs.mkdirSync(path.join(dir, '.forge'));
+      fs.writeFileSync(
+        path.join(dir, '.forge', 'merge.json'),
+        typeof json === 'string' ? json : JSON.stringify(json)
+      );
+    }
+    return dir;
+  };
+
+  it('no file is no checks', () => {
+    expect(readPreMerge(repoWith())).toEqual([]);
+  });
+
+  it('reads named argument lists', () => {
+    const checks = [
+      { name: 'log keys', run: ['node', 'scripts/log-key-clash.mjs', '{pr}'] },
+    ];
+    expect(readPreMerge(repoWith({ preMerge: checks }))).toEqual(checks);
+  });
+
+  it.each([
+    ['{not json'],
+    [{ preMerge: [{ name: 'x', run: 'node a.mjs' }] }],
+    [{ preMerge: [{ run: ['node'] }] }],
+  ])('refuses a malformed file rather than skipping its checks: %j', json => {
+    expect(() => readPreMerge(repoWith(json))).toThrow(/\.forge\/merge\.json/);
+  });
+});

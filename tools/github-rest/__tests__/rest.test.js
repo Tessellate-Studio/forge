@@ -73,6 +73,8 @@ describe('prView', () => {
     head: { sha: 'abc123', ref: 'fix/it' },
     base: { ref: 'master' },
     mergeable: true,
+    mergeable_state: 'clean',
+    merge_commit_sha: 'm99',
     html_url: 'https://github.com/o/r/pull/12',
   };
 
@@ -89,6 +91,8 @@ describe('prView', () => {
       headRefName: 'fix/it',
       baseRefName: 'master',
       mergeable: true,
+      mergeableState: 'clean',
+      mergeCommit: 'm99',
       url: 'https://github.com/o/r/pull/12',
     });
   });

@@ -69,6 +69,8 @@ function pullShape(p) {
     headRefName: p.head && p.head.ref,
     baseRefName: p.base && p.base.ref,
     mergeable: p.mergeable,
+    mergeableState: p.mergeable_state,
+    mergeCommit: p.merge_commit_sha,
     url: p.html_url,
   };
 }

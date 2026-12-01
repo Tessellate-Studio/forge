@@ -14,7 +14,8 @@
     "forge-wip": "tools/work-claim/cli.js",
     "wi": "tools/work-item/cli.js",
     "forge-issue-forms": "tools/issue-forms/cli.js",
-    "forge-label": "tools/labels/cli.js"
+    "forge-label": "tools/labels/cli.js",
+    "forge-merge": "tools/merge/cli.js"
   },
   "files": [
     "index.js",
@@ -39,6 +40,11 @@
     "tools/labels/lib/",
     "tools/backlog-migrate/lib/",
     "tools/github-rest/lib/",
+    "tools/merge/lib/",
+    "tools/merge/cli.js",
+    "tools/checks-gate/lib/",
+    "tools/checks-gate/cli.js",
+    "tools/plugin-version/lib/",
     "standards/",
     "skills/",
     "references/",
@@ -77,7 +83,7 @@
     "./integrations": "./standards-cli/lib/integrations/index.js"
   },
   "scripts": {
-    "test": "npm run test:standards && npm run test:rubric && npm run test:workflows && npm run test:hooks && npm run test:brief && npm run test:device-test && npm run test:safe-merge && npm run test:checks-gate && npm run test:work-claim && npm run test:backlog-migrate && npm run test:labels && npm run test:work-item && npm run test:issue-forms && npm run test:plugin-version && npm run test:github-rest",
+    "test": "npm run test:standards && npm run test:rubric && npm run test:workflows && npm run test:hooks && npm run test:brief && npm run test:device-test && npm run test:safe-merge && npm run test:checks-gate && npm run test:work-claim && npm run test:backlog-migrate && npm run test:labels && npm run test:work-item && npm run test:issue-forms && npm run test:plugin-version && npm run test:github-rest && npm run test:merge",
     "test:standards": "jest --config standards-cli/jest.config.js",
     "test:rubric": "jest --config rubric/jest.config.js",
     "test:workflows": "jest --config references/jest.config.js",
@@ -85,6 +91,7 @@
     "test:brief": "jest --config tools/brief/jest.config.js",
     "test:device-test": "jest --config skills/device-test/jest.config.js",
     "test:github-rest": "jest --config tools/github-rest/jest.config.js",
+    "test:merge": "jest --config tools/merge/jest.config.js",
     "test:safe-merge": "jest --config tools/safe-merge/jest.config.js",
     "test:checks-gate": "jest --config tools/checks-gate/jest.config.js",
     "test:work-claim": "jest --config tools/work-claim/jest.config.js",

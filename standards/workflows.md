@@ -259,6 +259,23 @@ node "${CLAUDE_PLUGIN_ROOT}/tools/safe-merge/cli.js" --repo <owner/name> --pr <n
 # persistence and migration paths to a human (forge#87).
 ```
 
+**`forge-merge` (forge#222) is the one command for a merge you were asked
+for, in every repo.** Run it from the repo's checkout:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
+```
+
+In order, it: waits for CI through checks-gate; asks the device-test queue
+(the hook cannot see a merge made inside a script, so the script asks); runs
+the repo's own pre-merge checks from `.forge/merge.json`
+(`{"preMerge": [{"name": "...", "run": ["node", "scripts/x.mjs", "{pr}"]}]}`,
+no shell, `{pr}` is the PR number); merges by REST pinned to the head SHA it
+checked; and reads the PR's state back. It prints one `RESULT:` line: exit 0
+`MERGED` · 10 checks red · 11 no checks · 12 timed out · 13 `REFUSED` ·
+14 `CLOSED` · 1 `UNKNOWN`. Per-repo merge scripts (alate's
+`merge-on-green.sh`) are retired through it: shadow 3 merges, then remove.
+
 **`gh pr merge --auto` is banned outright**, and this paragraph used to
 recommend it — "arm it at PR-open, don't babysit it". That advice was wrong and
 shipped unverified merges for months. GitHub's auto-merge blocks only on
