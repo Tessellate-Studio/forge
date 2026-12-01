@@ -44,9 +44,11 @@ function offenders(text, where = 'text') {
   const found = [];
   let fenced = false;
   let allowed = false;
+  let openedAt = 0;
   text.split('\n').forEach((line, i) => {
     if (/<!--\s*porcelain-ok-start\b/.test(line)) {
       allowed = true;
+      openedAt = i + 1;
       return;
     }
     if (/<!--\s*porcelain-ok-end\s*-->/.test(line)) {
@@ -67,7 +69,10 @@ function offenders(text, where = 'text') {
       : line.match(SPAN_PORCELAIN) || [];
     hits.forEach(hit => found.push(`${where}:${i + 1}  ${hit.slice(0, 90)}`));
   });
-  return found;
+  // A block never closed would silence the rest of the file.
+  return allowed
+    ? [`${where}:${openedAt}  porcelain-ok-start with no porcelain-ok-end`]
+    : found;
 }
 
 describe('no gh porcelain in the text agents follow (forge#220)', () => {
@@ -92,6 +97,14 @@ describe('no gh porcelain in the text agents follow (forge#220)', () => {
     ["```bash\ngh api graphql -f query='{viewer{login}}'\n```"],
   ])('catches %j', text => {
     expect(offenders(text)).toHaveLength(1);
+  });
+
+  it('an allowed block left open is itself an offence (it would silence the rest of the file)', () => {
+    const text =
+      '<!-- porcelain-ok-start: table -->\n| `gh pr view N` |\nLater: `gh issue list -R o/r`';
+    expect(offenders(text)).toEqual([
+      'text:1  porcelain-ok-start with no porcelain-ok-end',
+    ]);
   });
 
   it.each([

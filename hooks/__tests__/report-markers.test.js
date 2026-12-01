@@ -73,6 +73,9 @@ describe('a PR body published by REST', () => {
     'gh api -X PATCH repos/o/r/pulls/12 -F body=@pr.md',
     'gh api repos/{owner}/{repo}/pulls -f title=t -f head=b -f base=master -F body=@"$TEMP/pr.md"',
     'gh api repos/o/r/pulls --input payload.json',
+    // Code review of forge#220: a quoted path must not walk past the rule.
+    'gh api "repos/{owner}/{repo}/pulls" -f title=t -f body=\'- x\'',
+    "gh api -X PATCH 'repos/o/r/pulls/3' -F body=@b.md",
   ])('checks %s', cmd => expect(isPrBodyCommand(cmd)).toBe(true));
 
   it.each([

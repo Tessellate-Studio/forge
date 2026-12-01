@@ -149,7 +149,8 @@ The run is unattended. "Ask the user" is not a finding or a disposition; the onl
 ## Step 3: Check for duplicates
 
 ```
-gh api -X GET search/issues -f q='repo:Tessellate-Studio/litmus is:issue in:title "[crash-monitor] {short error}"' --jq '.items[] | {title, state}'
+gh api -X GET --paginate repos/Tessellate-Studio/litmus/issues -f state=all -f per_page=100 \
+  --jq '.[] | select(.pull_request | not) | select(.title | contains("[crash-monitor] {short error}")) | {title, state}'
 gh api -X GET search/issues -f q='repo:<github-repo> is:pr {issue-id-or-title}' --jq '.items[] | {number, title, state}'
 ```
 

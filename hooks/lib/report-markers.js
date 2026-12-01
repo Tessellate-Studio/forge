@@ -19,7 +19,7 @@ const MARKER_PREFIX = /^(👀|⚠️?|✅|💡|ℹ️?|🟣|🟡|💤|🚨|🐛)
 // (not `…/pulls/N/merge`, `/files`, `/reviews`). forge#220: the standards give
 // this form, since `gh pr …` goes through GraphQL and a cloud session refuses it.
 const REST_PULL =
-  /(^|[;&|(\n]\s*)gh\s+api\b[^\n]*?\srepos\/[^\s'"]+\/pulls(?:\/\d+)?(?=[\s'"]|$)/;
+  /(^|[;&|(\n]\s*)gh\s+api\b[^\n]*?\s['"]?repos\/[^\s'"]+\/pulls(?:\/\d+)?(?=[\s'"]|$)/;
 const REST_BODY = /\s(?:(?:-f|-F|--field|--raw-field)\s+['"]?body=|--input\s)/;
 
 const isRestPrBody = command =>

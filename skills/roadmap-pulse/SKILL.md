@@ -95,8 +95,8 @@ The issues endpoint serves pull requests too; drop those:
 # Open issues, every page
 gh api -X GET --paginate "repos/<repo>/issues" -f state=open -f per_page=100 \
   --jq '.[] | select(.pull_request | not)'
-# Closed since the last run (search caps at 1000; a pulse window never nears it)
-gh api -X GET search/issues -f q="repo:<repo> is:issue is:closed closed:>=<lastRunDate>" -f per_page=100 \
+# Closed since the last run, every page (search caps at 1000; a pulse window never nears it)
+gh api -X GET --paginate search/issues -f q="repo:<repo> is:issue is:closed closed:>=<lastRunDate>" -f per_page=100 \
   --jq '.items[] | {number, title, state_reason, closed_at, labels}'
 # Open decision PRs (the issues endpoint marks a PR's draft state too)
 gh api -X GET --paginate "repos/<repo>/issues" -f state=open -f per_page=100 \
