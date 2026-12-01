@@ -38,7 +38,8 @@
 const { spawn } = require('child_process');
 const { readCi, readFiles } = require('./lib/github');
 const rest = require('../github-rest/lib/rest');
-const { pinnedMerge, RESULT } = require('../merge/lib/merge');
+const { pinnedMerge } = require('../merge/lib/merge');
+const { mergeOutcome } = require('./lib/outcome');
 const {
   routeFix,
   summariseChecks,
@@ -348,13 +349,12 @@ async function mergeAndRecord(options, sha) {
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
   });
   process.stdout.write(`\n${merged.line}\n`);
-  if (merged.result !== RESULT.MERGED) {
+  const outcome = mergeOutcome(merged);
+  if (outcome !== 'record') {
     if (merged.detail) {
       process.stderr.write(`${merged.detail}\n`);
     }
-    // UNKNOWN is not a refusal: the PR may have merged. Say so, so the
-    // caller looks rather than retrying or reporting it unmerged.
-    return merged.result === RESULT.UNKNOWN ? EXIT.INTERNAL : EXIT.REFUSED;
+    return outcome === 'unknown' ? EXIT.INTERNAL : EXIT.REFUSED;
   }
 
   const today = new Date().toISOString().slice(0, 10);
@@ -405,8 +405,14 @@ async function main() {
   // The head commit, read once: CI is read on it, and only it is merged.
   let head;
   try {
-    head = (await rest.prView(rest.throwing(gh), options.repo, options.pr))
-      .headRefOid;
+    const pull = await rest.prView(rest.throwing(gh), options.repo, options.pr);
+    if (pull.state !== 'OPEN') {
+      process.stdout.write(
+        `${options.repo}#${options.pr} is ${pull.state}: nothing to merge.\n`
+      );
+      return EXIT.REFUSED;
+    }
+    head = pull.headRefOid;
   } catch (error) {
     process.stderr.write(
       `could not read ${options.repo}#${options.pr}: ${rest.errorText(error)}\n`

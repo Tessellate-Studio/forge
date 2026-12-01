@@ -263,10 +263,14 @@ async function pinnedMerge({
   }
   const head = again.pull;
   if (head.state === 'MERGED' || head.state === 'CLOSED') {
-    return done(
-      head.state,
-      `${label} was ${head.state.toLowerCase()} by someone else during this run`
-    );
+    // Not this run's merge: a caller that records its merges must not.
+    return {
+      ...done(
+        head.state,
+        `${label} was ${head.state.toLowerCase()} by someone else during this run`
+      ),
+      mergedHere: false,
+    };
   }
   if (head.headRefOid !== sha) {
     return done(
@@ -293,9 +297,21 @@ async function pinnedMerge({
   }
   const end = after.pull;
   if (end.state === 'MERGED') {
-    return done('MERGED', end.mergeCommit || '-');
+    return { ...done('MERGED', end.mergeCommit || '-'), mergedHere: true };
   }
   if (end.state === 'OPEN') {
+    // A pinned merge GitHub refused because a push landed after the re-read.
+    if (
+      /head branch was modified|sha.*(?:does not match|mismatch)/i.test(
+        mergeError
+      )
+    ) {
+      return done(
+        'REFUSED',
+        'the head moved during the merge call; run again',
+        mergeError
+      );
+    }
     const mergeable =
       end.mergeableState === 'dirty'
         ? 'CONFLICTING'

@@ -344,6 +344,27 @@ describe('pinnedMerge — the step both merge routes share', () => {
     expect(out.result).toBe(RESULT.MERGED);
   });
 
+  it('marks whose merge it was: this run, or someone else meanwhile (no ledger row for that)', async () => {
+    const mine = await step([
+      pull(),
+      pull({ state: 'MERGED', mergeCommit: 'm3' }),
+    ]);
+    expect(mine.mergedHere).toBe(true);
+    const theirs = await step([pull({ state: 'MERGED' })]);
+    expect(theirs.result).toBe(RESULT.MERGED);
+    expect(theirs.mergedHere).toBe(false);
+    expect(theirs.calls).toEqual(['view']);
+  });
+
+  it('a push that lands between the re-read and the merge call says the head moved', async () => {
+    const out = await step([pull(), pull({ headRefOid: 'late2' })], {
+      mergeFails:
+        'HTTP 409: Head branch was modified. Review and try the merge again.',
+    });
+    expect(out.result).toBe(RESULT.REFUSED);
+    expect(out.line).toMatch('the head moved during the merge call');
+  });
+
   it('a merge call that succeeds while the PR stays open is REFUSED, with why', async () => {
     const out = await step([pull(), pull({ mergeableState: 'blocked' })]);
     expect(out.result).toBe(RESULT.REFUSED);
