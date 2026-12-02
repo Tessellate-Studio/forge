@@ -9,7 +9,9 @@
 // is now a lookup.
 //
 // THE RULE: a PR that an OPEN device test verifies does not merge unless the
-// PR carries `device-unverified`. The label is the point, not a loophole.
+// PR carries `device-unverified`, or every such test says it runs after ship
+// (`**Runs:** after ship`) or that the change is behind a flag
+// (`**Behind flag:** V2`): owner, 2026-12-02. The label is the point, not a loophole.
 // Shipping before a device pass is often right — an OTA-delivered change can
 // only be tested once it ships — so the choice stays available. It just stops
 // being silent, and the label stays on the PR as the record.
@@ -48,6 +50,10 @@ const { gh } = require(path.join(
 ));
 
 const UNVERIFIED_LABEL = 'device-unverified';
+
+/** A real flag name (V2, wip-search): not "none", "-", or a stray `--flag`
+ *  that `--behind-flag` with no value picked up. Only a name waives the gate. */
+const FLAG_NAME = /^(?!(?:none|no|n\/a|false)$)[A-Za-z][\w.-]*$/i;
 
 /** The device-test queue a repo belongs to, or null when it has none. */
 function trackedRepo(slug) {
@@ -89,11 +95,31 @@ function deviceVerification({ repoDef, pr, prLabels, issues, error }) {
   }
 
   const number = String(pr).replace(/^#/, '');
-  const tests = issues
+  const items = issues
     .filter(i => !i.pull_request && i.state !== 'closed')
     .map(i => itemFromIssue(i, repoDef.key))
-    .filter(item => item.pr === number)
-    .map(item => item.testId);
+    .filter(item => item.pr === number);
+
+  // Owner, 2026-12-02: a test that can only run once the change reaches the
+  // phone ("after ship"), or one for a change behind a feature flag, does not
+  // hold the merge; testing right after the OTA train is fine. Both marks are
+  // the enqueuer's statement (the forge#104 caveat), so the result names them.
+  const waiver = item =>
+    /^after ship$/i.test(item.runs || '')
+      ? 'runs after ship'
+      : FLAG_NAME.test(item.behindFlag || '')
+      ? `is behind ${item.behindFlag}`
+      : null;
+  const waived = items.filter(waiver);
+  const tests = items.filter(item => !waiver(item)).map(item => item.testId);
+
+  if (tests.length === 0 && waived.length > 0) {
+    return {
+      status: 'clear',
+      detail: waived.map(item => `${item.testId} ${waiver(item)}`).join('; '),
+      tests: waived.map(item => item.testId),
+    };
+  }
 
   if (tests.length === 0) {
     return {

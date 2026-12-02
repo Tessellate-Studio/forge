@@ -71,6 +71,8 @@ function renderTestBody(fields) {
     sha,
     delivery,
     needsRuntime,
+    afterShip,
+    behindFlag,
     steps = [],
     expect = [],
     why,
@@ -91,6 +93,15 @@ function renderTestBody(fields) {
   ].filter(Boolean);
   if (delivered.length) {
     lines.push(`- ${delivered.join(' · ')}`);
+  }
+  // Read by the merge gate (verification.js): a test that can only run once
+  // the change reaches the phone, or a change behind a flag, does not hold
+  // the merge (owner, 2026-12-02).
+  if (afterShip) {
+    lines.push('- **Runs:** after ship');
+  }
+  if (behindFlag) {
+    lines.push(`- **Behind flag:** ${behindFlag}`);
   }
   if (why) {
     lines.push(`- **Why this item exists:** ${why}`);

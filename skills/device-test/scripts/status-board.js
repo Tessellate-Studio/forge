@@ -314,6 +314,8 @@ async function runEnqueue(argv) {
         'usage: dtq enqueue --repo <alate|mood-layer|badige|loom> --intent "<what this proves>"\n' +
           '                   [--verifies <pr>] [--sha <sha>] [--delivery <how it reaches the device>]\n' +
           '                   [--needs-runtime <version>] [--why <why a device is needed>]\n' +
+          '                   [--after-ship]  (it can only run once the change reaches the phone)\n' +
+          '                   [--behind-flag <flag>]  (the change is behind a feature flag, e.g. V2)\n' +
           '                   [--seed "<app state the steps need: cards, verdicts, profile, gender, size, state>"]\n' +
           '                   [--priority <P0-P3>]  (default: copied from what it verifies, else P2)\n' +
           '                   [--step "<one step>"]... [--expect "<one expectation>"]... [--dry-run]\n\n' +
@@ -332,6 +334,8 @@ async function runEnqueue(argv) {
       sha: arg('sha'),
       delivery: arg('delivery'),
       needsRuntime: arg('needs-runtime'),
+      afterShip: argv.includes('--after-ship'),
+      behindFlag: arg('behind-flag'),
       why: arg('why'),
       seed: arg('seed'),
       priority: arg('priority'),

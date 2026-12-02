@@ -291,3 +291,27 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
     expect(create[0]).not.toContain('label');
   });
 });
+
+describe('when a test runs, and the flag a change sits behind', () => {
+  it('writes Runs and Behind flag lines when given', () => {
+    const body = renderTestBody({
+      verifies: 2228,
+      afterShip: true,
+      behindFlag: 'V2',
+      steps: ['a'],
+      expect: ['b'],
+    });
+    expect(body).toContain('- **Runs:** after ship');
+    expect(body).toContain('- **Behind flag:** V2');
+  });
+
+  it('writes neither line by default', () => {
+    const body = renderTestBody({
+      verifies: 2228,
+      steps: ['a'],
+      expect: ['b'],
+    });
+    expect(body).not.toContain('**Runs:**');
+    expect(body).not.toContain('**Behind flag:**');
+  });
+});
