@@ -51,6 +51,9 @@ const EXIT = {
 };
 
 /** checks-gate's non-green exits. 0 is green, or no CI at all. */
+/** Reads of a PR GitHub answers `mergeable: null` for, before UNKNOWN. */
+const MERGEABLE_TRIES = 5;
+
 const GATE_RESULT = {
   [GATE.RED]: 'CHECKS_RED',
   [GATE.NO_CHECKS]: 'NO_CHECKS',
@@ -280,7 +283,20 @@ async function pinnedMerge({
   const view = readPr(prView, label);
 
   // The checks passed on one head. A push since then is code nobody checked.
-  const again = await view('after the checks');
+  // GitHub answers `mergeable: null` while it is still working the answer
+  // out, so a null read gets a pause and another read (forge#229).
+  let again = await view('after the checks');
+  for (
+    let tries = 0;
+    tries < MERGEABLE_TRIES &&
+    !again.fail &&
+    again.pull.state === 'OPEN' &&
+    again.pull.mergeable === null;
+    tries += 1
+  ) {
+    await sleep(settleMs);
+    again = await view('after the checks');
+  }
   if (again.fail) {
     return again.fail;
   }
@@ -295,6 +311,21 @@ async function pinnedMerge({
     return done(
       'REFUSED',
       `the head moved from ${sha} to ${head.headRefOid} after the checks; run again`
+    );
+  }
+  // Before any merge call, dry run included: a WOULD MERGE on a PR GitHub
+  // calls conflicting is a false answer (alate#2233, forge#229).
+  if (head.mergeable === false) {
+    const base = head.baseRefName || 'the base';
+    return done(
+      'REFUSED',
+      `${label} conflicts with ${base}; merge ${base} into it, then run again`
+    );
+  }
+  if (head.mergeable !== true) {
+    return done(
+      'UNKNOWN',
+      `could not tell whether ${label} can merge (GitHub said mergeable: ${head.mergeable}); run again`
     );
   }
   // Every gate has answered: a dry run (a shadow next to another route,
