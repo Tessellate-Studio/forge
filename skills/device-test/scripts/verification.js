@@ -38,18 +38,16 @@ const {
   labelKey,
 } = require('./queue-lib');
 
-const { gh } = require(
-  path.join(
-    __dirname,
-    '..',
-    '..',
-    '..',
-    'tools',
-    'work-claim',
-    'lib',
-    'claim.js'
-  )
-);
+const { gh } = require(path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'tools',
+  'work-claim',
+  'lib',
+  'claim.js'
+));
 
 const UNVERIFIED_LABEL = 'device-unverified';
 
@@ -110,8 +108,8 @@ function deviceVerification({ repoDef, pr, prLabels, issues, error }) {
     /^after ship$/i.test(item.runs || '')
       ? 'runs after ship'
       : FLAG_NAME.test(item.behindFlag || '')
-        ? `is behind ${item.behindFlag}`
-        : null;
+      ? `is behind ${item.behindFlag}`
+      : null;
   const waived = items.filter(waiver);
   const tests = items.filter(item => !waiver(item)).map(item => item.testId);
 
@@ -198,18 +196,16 @@ async function fetchVerification(repoSlug, pr) {
  * come from the registry, so the create step cannot mint a drifted copy.
  */
 function deviceRefusal({ detail, repo, pr }) {
-  const label = require(
-    path.join(
-      __dirname,
-      '..',
-      '..',
-      '..',
-      'tools',
-      'labels',
-      'lib',
-      'labels.js'
-    )
-  ).labelSpec(UNVERIFIED_LABEL);
+  const label = require(path.join(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'tools',
+    'labels',
+    'lib',
+    'labels.js'
+  )).labelSpec(UNVERIFIED_LABEL);
   return [
     `Refused: ${detail} — nobody has seen this change pass on a device yet (forge#104).`,
     '\n\nEither:',
