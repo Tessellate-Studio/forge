@@ -265,6 +265,52 @@ describe('after the merge call, the state decides', () => {
   );
 });
 
+describe('GitHub must say the PR can merge before any merge call (forge#229)', () => {
+  // alate#2233: a dry run said WOULD MERGE on a PR GitHub flagged as
+  // conflicting, because mergeability was read only after the merge call.
+  it.each([[false], [true]])(
+    'a conflict refuses with no merge call (dry run: %s)',
+    async dryRun => {
+      const { deps, calls } = world({
+        views: [pull(), pull({ mergeable: false, mergeableState: 'dirty' })],
+      });
+      const out = await mergePr({ repo: 'o/r', pr: '7', ...deps, dryRun });
+      expect(out.result).toBe(RESULT.REFUSED);
+      expect(out.line).toBe(
+        'RESULT: REFUSED — o/r#7 conflicts with master; merge master into it, then run again'
+      );
+      expect(calls.some(c => c.startsWith('merge'))).toBe(false);
+    }
+  );
+
+  it('waits while GitHub is still working it out, then goes on', async () => {
+    const out = await run({
+      views: [
+        pull(),
+        pull({ mergeable: null }),
+        pull(),
+        pull({ state: 'MERGED', mergeCommit: 'def456' }),
+      ],
+    });
+    expect(out.result).toBe(RESULT.MERGED);
+    expect(out.calls.slice(-5)).toEqual([
+      'view',
+      'sleep',
+      'view',
+      'merge:abc123',
+      'view',
+    ]);
+  });
+
+  it('a mergeability GitHub never works out is unknown, not mergeable', async () => {
+    const out = await run({ views: [pull(), pull({ mergeable: null })] });
+    expect(out.result).toBe(RESULT.UNKNOWN);
+    expect(out.line).toMatch('could not tell whether o/r#7 can merge');
+    expect(out.calls.some(c => c.startsWith('merge'))).toBe(false);
+    expect(out.calls.filter(c => c === 'sleep').length).toBeGreaterThan(0);
+  });
+});
+
 describe('parsePreMerge — the repo declares its own checks (.forge/merge.json)', () => {
   it('no file is no checks', () => {
     expect(parsePreMerge(null)).toEqual([]);

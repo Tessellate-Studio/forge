@@ -283,7 +283,7 @@ script asks); runs the repo's own pre-merge checks from `.forge/merge.json`
 no shell, `{pr}` is the PR number and `{sha}` the head commit; any non-zero
 exit refuses; the checks run from the checkout, so it must match the
 base exactly, or the run stops before the CI wait);
-merges by REST pinned to that head; and reads the PR's state back. It prints
+refuses a PR GitHub calls conflicting, and waits a little while GitHub is still working that out (`UNKNOWN` if it never answers; forge#229); merges by REST pinned to that head; and reads the PR's state back. It prints
 one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
 12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. `--dry-run` runs every gate and stops before
 the merge call (`RESULT: WOULD MERGE — <sha>`, exit 0): the shadow run next to
