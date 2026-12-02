@@ -128,25 +128,34 @@ describe('deviceVerification: when a test can run, and flagged changes', () => {
     });
 
   it('clears a PR whose only open test runs after ship, and says why', () => {
-    const out = verdict({ issues: [withBody(784, 752, '- **Runs:** after ship')] });
+    const out = verdict({
+      issues: [withBody(784, 752, '- **Runs:** after ship')],
+    });
     expect(out.status).toBe('clear');
     expect(out.detail).toMatch(/alate#784 runs after ship/);
   });
 
   it('clears a PR whose change is behind a flag, and names the flag', () => {
-    const out = verdict({ issues: [withBody(784, 752, '- **Behind flag:** V2')] });
+    const out = verdict({
+      issues: [withBody(784, 752, '- **Behind flag:** V2')],
+    });
     expect(out.status).toBe('clear');
     expect(out.detail).toMatch(/alate#784 .*behind V2/);
   });
 
   it('still refuses an unflagged change whose test can run before the merge', () => {
-    const out = verdict({ issues: [withBody(784, 752, '- **Runs:** before merge')] });
+    const out = verdict({
+      issues: [withBody(784, 752, '- **Runs:** before merge')],
+    });
     expect(out.status).toBe('pending');
   });
 
   it('does not let a non-name flag ("none", a stray --flag) clear the gate', () => {
     for (const bad of ['none', '--step', '-']) {
-      expect(verdict({ issues: [withBody(784, 752, `- **Behind flag:** ${bad}`)] }).status).toBe('pending');
+      expect(
+        verdict({ issues: [withBody(784, 752, `- **Behind flag:** ${bad}`)] })
+          .status
+      ).toBe('pending');
     }
   });
 
