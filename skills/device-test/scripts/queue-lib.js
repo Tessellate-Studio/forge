@@ -363,6 +363,11 @@ function itemFromIssue(issue, repoKey) {
     pr: prMatch ? prMatch[1] : null,
     delivery: field('Delivery'),
     needsRuntime: field('Needs runtime'),
+    // When the test can run ("after ship": only once the change reaches the
+    // phone) and the flag the change sits behind. The merge gate reads both
+    // (verification.js); the enqueuer states them, so they stay on the test.
+    runs: field('Runs'),
+    behindFlag: field('Behind flag'),
     needsHuman: has(LABELS.NEEDS_HUMAN),
 
     // Unticked `CODE:` steps: work a worktree check can do before (or instead

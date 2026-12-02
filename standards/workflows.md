@@ -355,7 +355,8 @@ Three things worth knowing about it:
   allow ships unverified code.
 
 **[enforced] An open device test that verifies the PR blocks the merge — unless
-the PR says `device-unverified`.** Both routes ask it: the hook, after a gated
+the PR says `device-unverified`, or the test says it runs after ship or that the
+change is behind a flag.** Both routes ask it: the hook, after a gated
 merge has already passed the CI check, and `safe-merge` as condition 6. The
 test→PR edge is the `**Verifies:** #<pr>` line every device test carries
 ("Device-test queue", below). If an open test names this PR:
@@ -366,7 +367,14 @@ test→PR edge is the `**Verifies:** #<pr>` line every device test carries
   `gh api repos/<owner/repo>/issues/<n>/labels -f 'labels[]=device-unverified'`. Often the right call: an
   OTA-delivered change can only be tested once it ships. The label stays on the
   PR as the record that it went out unverified. It is not a way past the hook —
-  if nobody has thought about it, ask the user.
+  if nobody has thought about it, ask the user; or
+- **the test itself says it does not hold the merge** (owner, 2026-12-02:
+  "test right after the train is fine"). A test enqueued with `--after-ship`
+  (`**Runs:** after ship`: it can only run once the change reaches the phone)
+  or `--behind-flag V2` (`**Behind flag:** V2`: no user sees the change yet)
+  does not block. The gate's result names which mark cleared it. A test with
+  neither mark blocks as before, so an ungated change whose test could run
+  before the merge still waits for it or for the label.
 
 Repos with no device-test queue skip the lookup entirely. A lookup that fails
 or runs out of time is not "clear": the hook hands that merge to the user as a
@@ -1384,6 +1392,10 @@ node tools/labels/bootstrap.js --repo <repo>   # idempotent; --dry-run first
   **It is also what the merge gate reads:** while this test is open, PR
   `#<pr>` does not merge unless it carries `device-unverified` ("Merge on
   green", above).
+- **`**Runs:** after ship`** (`--after-ship`) and **`**Behind flag:** <flag>`**
+  (`--behind-flag V2`) — optional. Either one stops this test holding the
+  merge (above). Set them when they are true: they are the enqueuer's word,
+  and the merge result repeats them.
 - **`**Delivery:**`** — how it reaches the phone: production OTA
   (published/pending) | needs tag build v<x.y.z> | Expo Go | dev build | APK
   sideload.

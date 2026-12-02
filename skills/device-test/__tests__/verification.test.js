@@ -117,3 +117,49 @@ describe('deviceRefusal — one text for every gate (the hook, forge-merge)', ()
     expect(text).toMatch('Do not add the label just to get past this gate');
   });
 });
+
+// Owner, 2026-12-02 (alate#2228 / #2175): many device tests can only run once
+// the change has reached the phone, and "test right after the train" is fine.
+// So a test can say when it runs, and whether the change is behind a flag.
+describe('deviceVerification: when a test can run, and flagged changes', () => {
+  const withBody = (number, pr, extra) =>
+    test(number, pr, {
+      body: `- **Verifies:** #${pr} (\`8d3ce08\`)\n${extra}\n- **Steps:**\n  - [ ] 1. x`,
+    });
+
+  it('clears a PR whose only open test runs after ship, and says why', () => {
+    const out = verdict({ issues: [withBody(784, 752, '- **Runs:** after ship')] });
+    expect(out.status).toBe('clear');
+    expect(out.detail).toMatch(/alate#784 runs after ship/);
+  });
+
+  it('clears a PR whose change is behind a flag, and names the flag', () => {
+    const out = verdict({ issues: [withBody(784, 752, '- **Behind flag:** V2')] });
+    expect(out.status).toBe('clear');
+    expect(out.detail).toMatch(/alate#784 .*behind V2/);
+  });
+
+  it('still refuses an unflagged change whose test can run before the merge', () => {
+    const out = verdict({ issues: [withBody(784, 752, '- **Runs:** before merge')] });
+    expect(out.status).toBe('pending');
+  });
+
+  it('does not let a non-name flag ("none", a stray --flag) clear the gate', () => {
+    for (const bad of ['none', '--step', '-']) {
+      expect(verdict({ issues: [withBody(784, 752, `- **Behind flag:** ${bad}`)] }).status).toBe('pending');
+    }
+  });
+
+  it('still refuses a test with neither mark (every test written before this)', () => {
+    expect(verdict({ issues: [test(784, 752)] }).status).toBe('pending');
+  });
+
+  it('refuses when any one of several tests still blocks, naming only that one', () => {
+    const out = verdict({
+      issues: [withBody(784, 752, '- **Runs:** after ship'), test(785, 752)],
+    });
+    expect(out.status).toBe('pending');
+    expect(out.detail).toMatch(/alate#785/);
+    expect(out.detail).not.toMatch(/alate#784/);
+  });
+});
