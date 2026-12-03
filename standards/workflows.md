@@ -1217,6 +1217,12 @@ and this session shows it's not effective".)*
    result for every item that needs it, and never loop brand sites or live
    APIs. A product the issue does not name is picked by parameter from the
    litmus test catalog.
+   **The one exception: a test of the app's own rate limit** (alate owner,
+   2026-12-03). An item whose point is to trip our own API's limit (e.g. a
+   "busy" card on HTTP 429) may run checks back to back until the 429, on the
+   app's **dev / test store links only**, never a real store or brand site.
+   Trip it once per item, not in a loop, and say in the evidence comment that
+   the limit was tripped on purpose.
 4. **The standard seed deck, per app.** A drain builds this once per sitting
    and reuses it across items; extend it when an item needs more.
    - **alate:** a deck of mixed verdicts (Great fit, Likely fit, Some
