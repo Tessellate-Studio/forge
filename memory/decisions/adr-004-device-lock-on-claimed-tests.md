@@ -24,6 +24,14 @@ tell anyone who is on an issue.
 - **Two windows.** The work claim keeps its seven-day silence window; for the
   phone, a claim stops counting after 30 minutes with no touch (item activity
   counts), and never while `Waiting on: human`.
+  **Amended 2026-12-03 (forge#233, pending the owner's review of that PR):**
+  silence no longer frees the phone. On 2026-12-03 drains went over an hour
+  between touches while driving the Pixel, and `dtq` read `free`. A held
+  claim now holds until released, closed, taken over with `--force`, or
+  abandoned by the work claim's seven days; past 30 minutes the board only
+  calls it silent, and a `--force` after that retires it on any test on that
+  phone. A live claim by a `drain-…` holder with no Device line holds the
+  Pixel.
 - **Race rules carry over unchanged** — post, then re-read; lowest comment id
   wins. GitHub comment ids are global, so this now settles races between
   drains that claimed different tests in different repos.

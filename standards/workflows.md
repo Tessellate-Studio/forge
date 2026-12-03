@@ -1587,11 +1587,16 @@ last held test before claiming the next: the gap is a free phone to everyone
 else. If a claim with `--device` cannot get its `claimed` label, `wip` exits
 non-zero — the lock is found by that label, so treat it as not claimed.
 
-**Two windows, on purpose.** The work claim survives seven days of silence
-(nobody is blocked waiting on a piece of work). The PHONE is scarce, so a
-claim stops holding it after **30 minutes with no touch** — while the claim
-itself stays on the issue. Touch it every time you drive the device (`wip
-touch <repo>#<n>`). **Only the claim's own `Last touch` counts for the
+**Silence does not free the phone** (forge#233, replacing "two windows").
+A held device claim holds the phone until it is released, its test closes, it
+is taken over with `--force`, or the work claim itself is abandoned (seven
+days). It used to stop holding after 30 minutes with no touch; drains do not
+touch that often, and on 2026-12-03 the board read `free` while a drain was
+on the Pixel. Past **30 minutes with no touch** Devices now says the claim is
+silent but still held, and a `--force` posted after that retires it (on any
+test on that phone). Touch it every time you drive the device (`wip
+touch <repo>#<n>`). A claim by a `drain-…` holder with no Device line holds
+the Pixel. **Only the claim's own `Last touch` counts for the
 phone** — not activity on the issue, which would refresh every claim on it at
 once, a crashed drain's included. A `--force` takeover retires the claim it
 replaced, so a dead holder's comment never wins the phone back.

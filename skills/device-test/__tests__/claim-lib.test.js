@@ -107,22 +107,45 @@ describe('is the phone busy?', () => {
     expect(deviceHolder([claim({ device: 'iphone' })], pixel)).toBeNull();
   });
 
-  it('ignores claims with no device — those are work claims, not locks', () => {
+  it('ignores a claim with no device by a session that is not a drain', () => {
     // A session fixing a failed test claims the issue without driving the
     // phone; that must not lock the handset.
-    expect(deviceHolder([claim({ device: null })], pixel)).toBeNull();
+    const fixer = claim({ device: null, heldBy: 'fix/tap-row (abcd1234)' });
+    expect(deviceHolder([fixer], pixel)).toBeNull();
+  });
+
+  it('holds the adb handset for a drain claim with no Device line (forge#233)', () => {
+    // drain-1970 claimed alate#2223 with no --device and drove the Pixel;
+    // the board said free. A drain on a device-test issue is on the phone.
+    const drain = claim({ device: null, heldBy: 'drain-1970' });
+    expect(deviceHolder([drain], pixel)).toBe(drain);
+    expect(deviceHolder([drain], iphone)).toBeNull();
   });
 
   it('ignores a released claim', () => {
     expect(deviceHolder([claim({ held: false })], pixel)).toBeNull();
   });
 
-  it(`frees the phone after ${HEARTBEAT_STALE_MINUTES} min of silence, however young the work claim`, () => {
-    // The WORK claim survives seven days; the PHONE cannot wait that long
-    // for a crashed drain. Silence on the device is judged on its own window.
+  it(`still holds the phone after ${HEARTBEAT_STALE_MINUTES} min of silence (forge#233)`, () => {
+    // Silence is not release. A drain between touches is still on the phone,
+    // and reading it as free is how a second drain got onto the Pixel. Only
+    // a release, a close, a --force takeover or the work claim's own
+    // seven-day abandonment lets it go.
     const quiet = claim({ idle: HEARTBEAT_STALE_MINUTES + 1 });
     expect(quiet.stale).toBe(false);
-    expect(deviceHolder([quiet], pixel)).toBeNull();
+    expect(deviceHolder([quiet], pixel)).toBe(quiet);
+  });
+
+  it('lets the phone go once the work claim itself is abandoned (seven days)', () => {
+    const gone = claim({ age: 8 * 24 * 60, idle: 8 * 24 * 60 });
+    expect(gone.stale).toBe(true);
+    expect(deviceHolder([gone], pixel)).toBeNull();
+  });
+
+  it('holds the phone when the claim has no readable Last touch', () => {
+    // Unknown is not free: the device lock fails closed.
+    const c = { ...claim(), lastTouch: 'garbage', idleMinutes: null };
+    expect(deviceHolder([c], pixel)).toBe(c);
   });
 
   it('holds a long job whose last touch is recent', () => {
@@ -209,6 +232,22 @@ describe('a taken-over claim cannot come back (review 2026-09-25)', () => {
     expect(losesRaceTo([first, second], pixel, 'drain-b')).toBe(first);
   });
 
+  it('a --force over a silent drain retires its claims on OTHER tests too', () => {
+    // A crashed drain holds 14 tests; the taker claims one test of its own.
+    // The takeover is of the PHONE, so every silent claim on it retires.
+    const crashed = claim({
+      id: 100,
+      heldBy: 'drain-a',
+      testId: 'alate#990',
+      age: 90,
+      idle: 90,
+    });
+    const taker = claim({ id: 200, heldBy: 'drain-b', testId: 'alate#1032' });
+    expect(deviceHolder([crashed, taker], pixel)).toBe(taker);
+    expect(losesRaceTo([crashed, taker], pixel, 'drain-b')).toBeNull();
+    expect(losesRaceTo([crashed, taker], pixel, 'drain-a')).toBe(taker);
+  });
+
   it('still races two live claims on DIFFERENT tests', () => {
     const a = claim({ id: 100, heldBy: 'drain-a', testId: 'alate#990' });
     const b = claim({ id: 200, heldBy: 'drain-b', testId: 'alate#1032' });
@@ -247,11 +286,11 @@ describe('wip claim --device fails closed (forge#215)', () => {
     expect(v).toEqual({ ok: true, device: pixel });
   });
 
-  it('lets the phone go once the holder is silent past the heartbeat window', () => {
-    const dead = claim({ idle: HEARTBEAT_STALE_MINUTES + 1 });
-    expect(deviceClaimVerdict({ claims: [dead], errors: [] }, 'pixel').ok).toBe(
-      true
-    );
+  it('refuses while the holder is silent past the heartbeat window: take it with --force', () => {
+    const quiet = claim({ idle: HEARTBEAT_STALE_MINUTES + 1 });
+    expect(
+      deviceClaimVerdict({ claims: [quiet], errors: [] }, 'pixel').reason
+    ).toBe('held');
   });
 
   it('a claim on the iPhone does not lock the Pixel', () => {
@@ -291,5 +330,82 @@ describe('readDeviceClaims — the read wip and dtq share', () => {
   it('an empty response is unknown, not an empty queue', async () => {
     const { errors } = await readDeviceClaims(async () => '');
     expect(errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the three real claims from 2026-12-03 (forge#233)', () => {
+  // Bodies as they read while live, from GitHub's edit history; only the
+  // Session and Worktree values are redacted (fixtures/forge-233-claims.json).
+  const fx = require('./fixtures/forge-233-claims.json');
+  const {
+    readDeviceClaims,
+    fetchDeviceClaims,
+  } = require('../scripts/queue-lib');
+
+  const read = (key, at) => {
+    jest.setSystemTime(Date.parse(at));
+    const { testId, comment } = fx[key];
+    return { ...parseClaim(comment), testId };
+  };
+  const pixelHolder = claims =>
+    resolveDevices(claims).find(d => d.device === pixel).claim;
+
+  it('case 1: drain-b41e, Device pixel, silent 37 min: busy', () => {
+    const c = read('case1_drainB41e_device_held', '2026-12-02T19:05:00Z');
+    expect(c.device).toBe('pixel');
+    expect(pixelHolder([c])).toBe(c);
+  });
+
+  it('case 2: drain-1970, no Device line, driving the Pixel: busy', () => {
+    const c = read('case2_drain1970_no_device_held', '2026-12-03T12:10:00Z');
+    expect(c.device).toBeNull();
+    expect(pixelHolder([c])).toBe(c);
+  });
+
+  it('case 3: drain-c7a2, Device pixel, waiting on a human: busy', () => {
+    const c = read(
+      'case3_drainC7a2_device_waiting_on_human_held',
+      '2026-12-03T17:00:00Z'
+    );
+    expect(pixelHolder([c])).toBe(c);
+  });
+
+  it('a released claim: free', () => {
+    const c = read('released_drainC7a2', '2026-12-03T17:35:00Z');
+    resolveDevices([c]).forEach(d => expect(d.claim).toBeNull());
+  });
+
+  it('read over the wire with one queue unreadable: UNREADABLE, never free', async () => {
+    jest.setSystemTime(Date.parse('2026-12-03T12:10:00Z'));
+    const comments = [fx.case2_drain1970_no_device_held.comment];
+    const wire = async args => {
+      const url = args[1];
+      if (url.includes('/alate/issues?')) {
+        return JSON.stringify([{ number: 2223 }]);
+      }
+      if (url.includes('/alate/issues/2223/comments')) {
+        return JSON.stringify(comments);
+      }
+      return '[]';
+    };
+    const loomDown = async args => {
+      if (args[1].includes('/loom/')) {
+        throw new Error('HTTP 502');
+      }
+      return wire(args);
+    };
+
+    const devices = await fetchDeviceClaims(loomDown);
+    devices.forEach(d => {
+      expect(d.claim).toBeUndefined();
+      expect(d.error).toMatch(/loom/);
+    });
+
+    // Every queue readable: the same read says busy.
+    const { claims } = await readDeviceClaims(wire);
+    expect(claims).toHaveLength(1);
+    expect(
+      (await fetchDeviceClaims(wire)).find(d => d.device === pixel).claim.heldBy
+    ).toBe('drain-1970');
   });
 });

@@ -17,7 +17,7 @@
 
 const path = require('path');
 
-const { STATUS } = require(path.join(
+const { STATUS, describeDeviceClaim } = require(path.join(
   __dirname,
   '..',
   '..',
@@ -63,11 +63,31 @@ function describeCounts(counts) {
 }
 
 /**
+ * Held and unreadable phones, worded by dtq's own describeDeviceClaim so the
+ * hook and the board cannot say two things about one phone (forge#233). A
+ * free phone says nothing: that is the quiet case.
+ */
+function describeDevices(devices) {
+  const held = [];
+  const unreadable = [];
+  (devices || []).forEach(({ device, claim, error }) => {
+    if (error) {
+      unreadable.push(`${device.label} (${error})`);
+    } else if (claim) {
+      held.push({ device, claim });
+    }
+  });
+  return { held, unreadable };
+}
+
+/**
  * @param {Array<{key: string, repo: string, items?: object[], error?: string}>} results
  *   what queue-lib's collect() resolves to
+ * @param {Array<{device: object, claim?: object, error?: string}>} [devices]
+ *   what queue-lib's fetchDeviceClaims() resolves to
  * @returns {{systemMessage: string, context: string} | null} null = stay quiet
  */
-function summariseQueue(results) {
+function summariseQueue(results, devices) {
   const totals = { open: 0, human: 0, failed: 0, 'needs-build': 0, parked: 0 };
   const lines = [];
   const unreadable = [];
@@ -87,7 +107,9 @@ function summariseQueue(results) {
     }
   });
 
-  if (lines.length === 0 && unreadable.length === 0) {
+  const phones = describeDevices(devices);
+  const phonesSpeak = phones.held.length || phones.unreadable.length;
+  if (lines.length === 0 && unreadable.length === 0 && !phonesSpeak) {
     return null; // every queue read, nothing pending — a valid, quiet result
   }
 
@@ -98,6 +120,12 @@ function summariseQueue(results) {
   if (unreadable.length) {
     parts.push(`could not read ${unreadable.join(', ')}`);
   }
+  phones.held.forEach(({ device }) =>
+    parts.push(`${device.label.split(/[ ,]/)[0]} held`)
+  );
+  if (phones.unreadable.length) {
+    parts.push('phones unreadable');
+  }
 
   const context = [
     lines.length
@@ -106,6 +134,15 @@ function summariseQueue(results) {
     unreadable.length
       ? `Could not read the queue for: ${unreadable.join(', ')}. ` +
         'That is not the same as nothing pending — do not report those repos as clear.'
+      : '',
+    phones.held.length
+      ? `Phones in use:\n${phones.held
+          .map(({ device, claim }) => `- ${describeDeviceClaim(device, claim)}`)
+          .join('\n')}`
+      : '',
+    phones.unreadable.length
+      ? `Could not read who holds: ${phones.unreadable.join('; ')}. ` +
+        'Do not drive a phone until `dtq` reads its Devices block.'
       : '',
     "This is informational only — don't act on it unless the user asks. " +
       'Run `dtq` for the live board, or /forge:device-test to drain it.',

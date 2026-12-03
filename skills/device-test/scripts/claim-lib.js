@@ -17,21 +17,47 @@
 // busy while any OPEN device-test issue holds a live claim naming it. The
 // test list and the lock are the same list.
 //
-// TWO WINDOWS, ON PURPOSE. The work claim survives seven days of silence,
-// because nobody is blocked waiting on it. The PHONE is scarce: someone is
-// waiting, so a device claim stops holding the phone after
-// HEARTBEAT_STALE_MINUTES of silence — while the work claim itself stays
-// readable on the issue. A claim parked on a human (`Waiting on: human — …`)
-// never expires on either window.
+// SILENCE IS NOT RELEASE (forge#233, 2026-12-03). A held device claim holds
+// the phone until it is released, its test is closed, someone takes it over
+// with `wip claim --force`, or the work claim itself is abandoned (seven days
+// of silence, STALE_MINUTES). It used to stop holding after
+// HEARTBEAT_STALE_MINUTES with no `wip touch`, and drains do not touch that
+// often: drain-1970 went 76 minutes between touches on alate#2223 while it
+// drove the Pixel, and the board said `free`. That window now only decides
+// when a claim is SILENT: the board says so, and a `--force` posted after it
+// retires the silent claim (takenOver). Freeing the phone is always an act,
+// never a timeout.
+//
+// A DRAIN'S CLAIM HOLDS THE PHONE EVEN WITHOUT A DEVICE LINE. Every claim
+// read here sits on a device-test issue, and a holder named `drain-…` is a
+// drain (SKILL.md has every drain pick one). drain-1970 claimed with no
+// `--device` and was on the Pixel; nothing read it. Such a claim holds the
+// adb handset, the same safe default deviceFor takes for an unknown name.
 //
 // It is advisory, not enforced — nothing can stop a raw `adb` command. It
 // removes the ambiguity, which is what actually went wrong.
 
-/** No touch for this long and the phone is presumed free — the backstop for a
- *  crashed drain, NOT a cap on how long a job may hold the phone. Long enough
- *  to cover an OTA double-relaunch, a cloud-build download, or a human reading
- *  a step; short enough to clear within one sitting. */
+const path = require('path');
+
+// The work claim's own abandonment window: the only timeout that frees a phone.
+const { STALE_MINUTES } = require(path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'tools',
+  'work-claim',
+  'lib',
+  'claim.js'
+));
+
+/** No touch for this long and a device claim reads as SILENT: the board says
+ *  so, and a `--force` takeover posted after it retires the claim. It does
+ *  NOT free the phone on its own (forge#233). */
 const HEARTBEAT_STALE_MINUTES = 30;
+
+/** The holder name every drain picks (`drain-` + 4 hex, SKILL.md Step 0). */
+const DRAIN_HOLDER = /^drain-/i;
 
 /**
  * The physical devices, claimed independently: a drain can hold the Pixel
@@ -78,19 +104,45 @@ function deviceFor(name) {
   );
 }
 
-/** Does this parsed work claim hold this phone right now? */
+/**
+ * The phone a claim on a device-test issue is about, or null when none: its
+ * Device line, else the adb handset when the holder is a drain.
+ */
+function claimedDevice(claim) {
+  if (claim.device) {
+    return deviceFor(claim.device);
+  }
+  return DRAIN_HOLDER.test(String(claim.heldBy || '').trim())
+    ? deviceFor(null)
+    : null;
+}
+
+/** Silent past the heartbeat window, and not parked on a human. An unreadable
+ *  Last touch reads as silent: it may be taken over, but it still holds. */
+function isSilent(claim) {
+  return (
+    !claim.waitingOnHuman &&
+    (claim.idleMinutes === null || claim.idleMinutes > HEARTBEAT_STALE_MINUTES)
+  );
+}
+
+/**
+ * Does this parsed claim hold this phone right now? THE rule: dtq's Devices
+ * block, the SessionStart hook and `wip claim --device` all reach it through
+ * deviceHolder, so they cannot disagree (forge#233).
+ *
+ * Held, not abandoned, and about this phone. Abandoned is the work claim's
+ * seven days of silence; an unreadable timestamp is NOT abandoned here,
+ * because for a phone "unknown" must never read as free.
+ */
 function holdsDevice(claim, device) {
-  if (!claim || !claim.device || !claim.held) {
+  if (!claim || !claim.held || claimedDevice(claim) !== device) {
     return false;
-  }
-  if (deviceFor(claim.device) !== device) {
-    return false;
-  }
-  if (claim.waitingOnHuman) {
-    return true;
   }
   return (
-    claim.idleMinutes !== null && claim.idleMinutes <= HEARTBEAT_STALE_MINUTES
+    claim.waitingOnHuman ||
+    claim.idleMinutes === null ||
+    claim.idleMinutes <= STALE_MINUTES
   );
 }
 
@@ -124,18 +176,25 @@ function takenOver(earlier, later) {
   return posted - touched > HEARTBEAT_STALE_MINUTES * 60000;
 }
 
-function current(claims) {
-  const list = (claims || []).filter(Boolean);
-  return list.filter(
-    c =>
-      !list.some(
-        later =>
-          later.testId === c.testId &&
-          later.heldBy !== c.heldBy &&
-          (later.commentId || 0) > (c.commentId || 0) &&
-          takenOver(c, later)
-      )
+/**
+ * A takeover is of the TEST, or of the PHONE: a later claim on the same device
+ * retires a silent one on another test too. Otherwise a crashed drain holding
+ * fourteen tests would keep the phone until someone forced all fourteen,
+ * because silence alone no longer frees it (forge#233).
+ */
+function supersedes(later, c, device) {
+  return (
+    later.heldBy !== c.heldBy &&
+    (later.commentId || 0) > (c.commentId || 0) &&
+    (later.testId === c.testId ||
+      (device !== undefined && claimedDevice(later) === device)) &&
+    takenOver(c, later)
   );
+}
+
+function current(claims, device) {
+  const list = (claims || []).filter(Boolean);
+  return list.filter(c => !list.some(later => supersedes(later, c, device)));
 }
 
 /**
@@ -148,7 +207,7 @@ function current(claims) {
  * holder — the same verdict `losesRaceTo` gives the later drain.
  */
 function deviceHolder(claims, device) {
-  const live = current(claims).filter(c => holdsDevice(c, device));
+  const live = current(claims, device).filter(c => holdsDevice(c, device));
   return live.length ? live.sort(byCommentId)[0] : null;
 }
 
@@ -163,7 +222,7 @@ function deviceHolder(claims, device) {
  * My own other claims are never rivals — one drain holds several tests.
  */
 function losesRaceTo(claims, device, myHeldBy) {
-  const live = current(claims);
+  const live = current(claims, device);
   const holder = deviceHolder(
     live.filter(c => c.heldBy !== myHeldBy),
     device
@@ -228,15 +287,22 @@ function describeDeviceClaim(device, claim) {
   const idle =
     claim.idleMinutes === null ? '?' : `${Math.round(claim.idleMinutes)}m`;
   const parked = claim.waitingOnHuman ? `, waiting on ${claim.waitingOn}` : '';
+  const silent = isSilent(claim)
+    ? `; silent past ${HEARTBEAT_STALE_MINUTES}m, still held: if its drain is gone, take it with wip claim --force`
+    : '';
+  const inferred = claim.device
+    ? ''
+    : '; no Device line, held because the holder is a drain';
   return `🔒 ${device.label} — ${claim.testId || 'a test'} claimed by ${
     claim.heldBy
-  } (last touch ${idle} ago${parked})`;
+  } (last touch ${idle} ago${parked}${silent}${inferred})`;
 }
 
 module.exports = {
   HEARTBEAT_STALE_MINUTES,
   DEVICES,
   deviceFor,
+  claimedDevice,
   holdsDevice,
   deviceHolder,
   losesRaceTo,
