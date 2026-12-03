@@ -288,7 +288,9 @@ one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
 12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. `--dry-run` runs every gate and stops before
 the merge call (`RESULT: WOULD MERGE — <sha>`, exit 0): the shadow run next to
 the route it replaces. Per-repo merge
-scripts (alate's `merge-on-green.sh`) are retired through it: shadow 3 merges, then remove.
+scripts are retired through it: shadow 3 merges, then remove. alate's
+`merge-on-green.sh` was the first (3 clean pairs on forge 0.30.0, alate#2175,
+2026-12-03).
 
 **`gh pr merge --auto` is banned outright**, and this paragraph used to <!-- porcelain-ok: prohibition -->
 recommend it — "arm it at PR-open, don't babysit it". That advice was wrong and
