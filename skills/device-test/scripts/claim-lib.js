@@ -25,8 +25,8 @@
 // often: drain-1970 went 76 minutes between touches on alate#2223 while it
 // drove the Pixel, and the board said `free`. That window now only decides
 // when a claim is SILENT: the board says so. Only `wip claim --force` takes
-// it, and the claim it posts names the holder (`Took over:`), which retires
-// that holder's claims on every test (supersedes). Freeing the phone is
+// it, and the claim it posts names every holder (`Took over:`), which
+// retires each one's claims on every test (supersedes). Freeing the phone is
 // always an act on the record, never a timeout.
 //
 // A DRAIN'S CLAIM HOLDS THE PHONE EVEN WITHOUT A DEVICE LINE. Every claim
@@ -170,6 +170,15 @@ function takenOver(earlier, later) {
   return posted - touched > HEARTBEAT_STALE_MINUTES * 60000;
 }
 
+/** The holders a claim's `Took over:` line names: every holder of the phone
+ *  that one `wip claim --force` took it from, comma-separated. */
+function tookOverFrom(claim) {
+  return String(claim.tookOver || '')
+    .split(',')
+    .map(name => name.trim())
+    .filter(Boolean);
+}
+
 /**
  * Has `later` retired `c`? When `later` names `c`'s holder in `Took over:`
  * (`wip claim --force` writes it), on any test on this phone: a crashed drain
@@ -185,7 +194,7 @@ function supersedes(later, c, device) {
   ) {
     return false;
   }
-  const named = later.tookOver === c.heldBy;
+  const named = tookOverFrom(later).includes(c.heldBy);
   if (later.testId === c.testId) {
     return named || takenOver(c, later);
   }
@@ -269,7 +278,9 @@ function resolveDevices(claims, errors = []) {
  * @param isMine claim => true for this session's own claims, which are never
  *   rivals (one drain holds several tests)
  * @returns `{ ok: true, device }`, or `{ ok: false, reason: 'unreadable' |
- *   'held', device, errors?, holder? }`
+ *   'held', device, errors?, holder?, holders? }`. `holders` is every rival
+ *   holder name on the phone, earliest first: a `--force` takes all of them,
+ *   or the next leftover claim keeps the phone over the forcer.
  */
 function deviceClaimVerdict(read, deviceName, isMine = () => false) {
   const device = deviceFor(deviceName);
@@ -284,10 +295,12 @@ function deviceClaimVerdict(read, deviceName, isMine = () => false) {
   const rivals = current((read && read.claims) || [], device).filter(
     c => !isMine(c)
   );
-  const holder = holderAmong(rivals, device);
-  return holder
-    ? { ok: false, reason: 'held', device, holder }
-    : { ok: true, device };
+  const holding = rivals.filter(c => holdsDevice(c, device)).sort(byCommentId);
+  if (!holding.length) {
+    return { ok: true, device };
+  }
+  const holders = [...new Set(holding.map(c => c.heldBy))];
+  return { ok: false, reason: 'held', device, holder: holding[0], holders };
 }
 
 /** Why a held claim may need a takeover, for the board line; '' when live. */

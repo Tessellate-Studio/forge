@@ -1594,8 +1594,10 @@ days). It used to stop holding after 30 minutes with no touch; drains do not
 touch that often, and on 2026-12-03 the board read `free` while a drain was
 on the Pixel. Past **30 minutes with no touch** Devices now says the claim is
 silent but still held, and only a `wip claim --force` takes it: the claim
-it posts names who it took the phone from (`Took over:`), which retires that
-holder's claims on every test on that phone. Touch it every time you drive the device (`wip
+it posts names EVERY holder it took the phone from (`Took over: a, b`),
+which retires each one's claims on every test on that phone, so leftovers
+from several finished drains clear in one go. `--device` added later to a
+claim you already hold gets the same busy check. Touch it every time you drive the device (`wip
 touch <repo>#<n>`). A claim by a `drain-…` holder with no Device line on a
 phone app's test (not loom) holds the Pixel. **Only the claim's own `Last touch` counts for the
 phone** — not activity on the issue, which would refresh every claim on it at

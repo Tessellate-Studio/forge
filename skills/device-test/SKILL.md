@@ -302,7 +302,8 @@ untested for no stated reason.
      **silence does not free the phone** (forge#233). Past 30 minutes with no
      touch, Devices adds "silent … still held": take it with `--force` only
      when you know its drain is gone (the owner says so, or its session is
-     dead).
+     dead). One `--force` takes the phone from every holder at once: its
+     claim names them all on a `Took over:` line.
    - **Free** → pick a holder name once (`drain-` + 4 random hex) and pass
      `--holder <it>` to EVERY `wip` call this drain makes — you share the
      launching session's id, so without it you and a sibling drain are the

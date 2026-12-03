@@ -57,6 +57,11 @@ const {
   mapWithLimit,
   claimDetails,
 } = require('./lib/claim');
+const {
+  deviceChange,
+  takeoverNames,
+  labelFailure,
+} = require('./lib/device-claim');
 const { stripCode, NOT_WAITING, clip, humanIdle } = require('./lib/protocol');
 const { createLabel } = require('../github-rest/lib/rest');
 
@@ -616,15 +621,18 @@ async function refuseBusyDevice(deviceName, me, force) {
   const h = verdict.holder;
   const idle = h.idleMinutes === null ? '?' : `${Math.round(h.idleMinutes)}m`;
   if (force) {
+    // Every holder, not just the earliest: written into the claim as
+    // `Took over:`, which retires each one's claims on every test on the
+    // phone (claim-lib supersedes). Naming one left the next leftover
+    // holding the phone over this claim (PR #235 review).
     console.error(
       chalk.yellow(
-        `Taking the ${name} from ${h.heldBy} (${h.testId}, last touch ${idle} ago) — tell them.`
+        `Taking the ${name} from ${verdict.holders.join(', ')} (${
+          h.testId
+        }, last touch ${idle} ago) — tell them.`
       )
     );
-
-    // Written into the claim as `Took over:`, which is what retires the
-    // holder's claims on its other tests (claim-lib supersedes).
-    return h.heldBy;
+    return verdict.holders;
   }
   console.error(
     chalk.yellow(
@@ -686,8 +694,9 @@ async function claim(target, opts) {
   }
 
   // Already ours — refresh the heartbeat instead of stacking a second claim.
-  // Before the device check: my own claims are never rivals, so reading the
-  // whole device queue here could not refuse me.
+  // touch() runs the busy check itself whenever --device would add or move a
+  // phone lock; my own claims are never rivals, so nothing else here could
+  // refuse me.
   const mine = existing.find(e => e.claim.held && isMine(e.claim, me));
   if (mine) {
     await touch(target, opts);
@@ -706,14 +715,16 @@ async function claim(target, opts) {
     heldBy: me.heldBy,
     testId: `${repo.split('/').pop()}#${number}`,
   });
-  const tookPhone = lockDevice
+  const phoneHolders = lockDevice
     ? await refuseBusyDevice(lockDevice.key, me, opts.force)
     : null;
 
-  // Every --force takeover names who it took from, the phone's holder or this
-  // test's: `Took over:` is what retires the old claim (claim-lib supersedes).
-  const tookOver =
-    tookPhone || (live && opts.force && !isMine(live, me) ? live.heldBy : null);
+  // Every --force names everyone it took from, the phone's holders and this
+  // test's: `Took over:` is what retires the old claims (claim-lib
+  // supersedes).
+  const liveRival = live && !isMine(live, me) ? live : null;
+  const taken = takeoverNames(phoneHolders, liveRival, opts.force);
+  const tookOver = taken.length ? taken.join(', ') : null;
 
   const body = claimBody({
     ...me,
@@ -748,7 +759,7 @@ async function claim(target, opts) {
   if (!labelled) {
     await ensureLabel(repo);
     const retried = await tryLabel(repo, number);
-    if (!retried && opts.device) {
+    if (!retried && labelFailure(lockDevice) === 'fatal') {
       // For a device claim the label is not cosmetic: dtq finds device
       // claims by it, so an unlabelled one leaves the phone reading free
       // while this session drives it.
@@ -772,10 +783,8 @@ async function claim(target, opts) {
   }
 
   console.log(chalk.green(`🚧 Claimed ${repo}#${number} as ${me.heldBy}.`));
-  if (live && opts.force) {
-    console.log(
-      chalk.yellow(`Took over a claim held by ${live.heldBy} — tell them.`)
-    );
+  if (tookOver) {
+    console.log(chalk.yellow(`Took over from ${tookOver} — tell them.`));
   }
 }
 
@@ -799,6 +808,17 @@ async function touch(target, opts) {
       )
     );
     process.exit(2);
+  }
+
+  // Adding or moving a Device line is a new phone lock: same busy check as a
+  // fresh claim. Without it, `wip claim --device` on a test I already held
+  // took the phone from a live drain (PR #235 review).
+  const newLock = deviceChange(
+    { ...mine[0].claim, testId: `${repo.split('/').pop()}#${number}` },
+    opts.device
+  );
+  if (newLock) {
+    await refuseBusyDevice(newLock.key, me, false);
   }
 
   const at = new Date().toISOString();

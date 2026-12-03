@@ -158,8 +158,21 @@ describe('is the phone busy?', () => {
   });
 
   it('holds the phone when the claim has no readable Last touch', () => {
-    // Unknown is not free: the device lock fails closed.
-    const c = { ...claim(), lastTouch: 'garbage', idleMinutes: null };
+    // Unknown is not free: the device lock fails closed. Parsed from a real
+    // body, so the protocol marks it stale — exactly what holdsDevice must
+    // override (adversarial review, PR #235).
+    const body = claimBody({
+      heldBy: 'drain-a',
+      sessionId: 'abcd1234-0000',
+      host: 'spectre',
+      branch: 'master',
+      device: 'pixel',
+      at: 'garbage',
+      lastTouch: 'garbage',
+    });
+    const c = { ...parseClaim({ id: 1, body }), testId: 'alate#990' };
+    expect(c.idleMinutes).toBeNull();
+    expect(c.stale).toBe(true);
     expect(deviceHolder([c], pixel)).toBe(c);
   });
 
@@ -272,6 +285,42 @@ describe('a taken-over claim cannot come back (review 2026-09-25)', () => {
     expect(deviceHolder([crashed, taker], pixel)).toBe(taker);
     expect(losesRaceTo([crashed, taker], pixel, 'drain-b')).toBeNull();
     expect(losesRaceTo([crashed, taker], pixel, 'drain-a')).toBe(taker);
+  });
+
+  it('one --force naming every leftover holder retires them all (PR #235)', () => {
+    // Old drains that finished without releasing, one with no Device line.
+    const left1 = claim({
+      id: 100,
+      heldBy: 'drain-a',
+      testId: 'alate#1',
+      idle: 300,
+    });
+    const left2 = claim({
+      id: 110,
+      heldBy: 'drain-x',
+      testId: 'alate#2',
+      device: null,
+      idle: 300,
+    });
+    const taker = claim({
+      id: 200,
+      heldBy: 'drain-b',
+      testId: 'alate#3',
+      tookOver: 'drain-a, drain-x',
+    });
+    expect(deviceHolder([left1, left2, taker], pixel)).toBe(taker);
+    expect(losesRaceTo([left1, left2, taker], pixel, 'drain-b')).toBeNull();
+  });
+
+  it('the busy verdict names every rival holder, so one --force can take them all', () => {
+    const { deviceClaimVerdict } = require('../scripts/claim-lib');
+    const a = claim({ id: 100, heldBy: 'drain-a', testId: 'alate#1' });
+    const x = claim({ id: 110, heldBy: 'drain-x', testId: 'alate#2' });
+    const a2 = claim({ id: 120, heldBy: 'drain-a', testId: 'alate#4' });
+    const v = deviceClaimVerdict({ claims: [a, x, a2], errors: [] }, 'pixel');
+    expect(v.reason).toBe('held');
+    expect(v.holder).toBe(a);
+    expect(v.holders).toEqual(['drain-a', 'drain-x']);
   });
 
   it('a plain later claim on another test never retires a quiet live drain', () => {
