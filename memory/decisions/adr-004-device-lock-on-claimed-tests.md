@@ -29,8 +29,8 @@ tell anyone who is on an issue.
   between touches while driving the Pixel, and `dtq` read `free`. A held
   claim now holds until released, closed, taken over with `--force`, or
   abandoned by the work claim's seven days; past 30 minutes the board only
-  calls it silent, and a `--force` after that retires it on any test on that
-  phone. A live claim by a `drain-…` holder with no Device line holds the
+  calls it silent. A `wip claim --force` writes `Took over: <holder>`, which
+  retires that holder's claims on every test on that phone. A live claim by a `drain-…` holder with no Device line holds the
   Pixel.
 - **Race rules carry over unchanged** — post, then re-read; lowest comment id
   wins. GitHub comment ids are global, so this now settles races between

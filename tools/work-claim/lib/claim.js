@@ -161,6 +161,15 @@ const PROTOCOL = createClaimProtocol({
       render: o => o.device || null,
     },
     {
+      // Who a `wip claim --force` took the phone from. The ONLY thing that
+      // retires a live claim on ANOTHER test: silence no longer frees a phone
+      // (forge#233), so a takeover must be an act on the record, not a gap in
+      // someone's touches. Omitted on every claim that took nothing.
+      name: 'Took over',
+      from: 'tookOver',
+      render: o => o.tookOver || null,
+    },
+    {
       name: 'Docs',
       from: 'docsRaw',
       render: o => {

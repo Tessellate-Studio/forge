@@ -24,9 +24,10 @@
 // HEARTBEAT_STALE_MINUTES with no `wip touch`, and drains do not touch that
 // often: drain-1970 went 76 minutes between touches on alate#2223 while it
 // drove the Pixel, and the board said `free`. That window now only decides
-// when a claim is SILENT: the board says so, and a `--force` posted after it
-// retires the silent claim (takenOver). Freeing the phone is always an act,
-// never a timeout.
+// when a claim is SILENT: the board says so. Only `wip claim --force` takes
+// it, and the claim it posts names the holder (`Took over:`), which retires
+// that holder's claims on every test (supersedes). Freeing the phone is
+// always an act on the record, never a timeout.
 //
 // A DRAIN'S CLAIM HOLDS THE PHONE EVEN WITHOUT A DEVICE LINE. Every claim
 // read here sits on a device-test issue, and a holder named `drain-…` is a
@@ -176,19 +177,35 @@ function takenOver(earlier, later) {
   return posted - touched > HEARTBEAT_STALE_MINUTES * 60000;
 }
 
+/** The holders a claim's `Took over` line names (`wip claim --force`). */
+function tookOverFrom(claim) {
+  return String(claim.tookOver || '')
+    .split(',')
+    .map(h => h.trim())
+    .filter(Boolean);
+}
+
 /**
- * A takeover is of the TEST, or of the PHONE: a later claim on the same device
- * retires a silent one on another test too. Otherwise a crashed drain holding
- * fourteen tests would keep the phone until someone forced all fourteen,
- * because silence alone no longer frees it (forge#233).
+ * Has `later` retired `c`? On the same test, by the silence rule above. On
+ * another test, only when `later` took this phone from `c`'s holder BY NAME
+ * (`Took over:`, written by `wip claim --force`): a crashed drain holding
+ * fourteen tests is cleared by one forced claim, but a sibling's plain claim
+ * never retires a live drain however long it has been quiet (forge#233).
  */
 function supersedes(later, c, device) {
+  if (
+    later.heldBy === c.heldBy ||
+    (later.commentId || 0) <= (c.commentId || 0)
+  ) {
+    return false;
+  }
+  if (later.testId === c.testId) {
+    return takenOver(c, later);
+  }
   return (
-    later.heldBy !== c.heldBy &&
-    (later.commentId || 0) > (c.commentId || 0) &&
-    (later.testId === c.testId ||
-      (device !== undefined && claimedDevice(later) === device)) &&
-    takenOver(c, later)
+    device !== undefined &&
+    claimedDevice(later) === device &&
+    tookOverFrom(later).includes(c.heldBy)
   );
 }
 
@@ -272,7 +289,13 @@ function deviceClaimVerdict(read, deviceName, isMine = () => false) {
   if (errors.length) {
     return { ok: false, reason: 'unreadable', device, errors };
   }
-  const rivals = ((read && read.claims) || []).filter(c => !isMine(c));
+
+  // Retire first, over EVERY claim, then drop mine: my own --force claim is
+  // what retired the crashed holder's other tests, and filtering it out
+  // first would bring them back (review 2026-12-03).
+  const rivals = current((read && read.claims) || [], device).filter(
+    c => !isMine(c)
+  );
   const holder = deviceHolder(rivals, device);
   return holder
     ? { ok: false, reason: 'held', device, holder }
@@ -287,9 +310,11 @@ function describeDeviceClaim(device, claim) {
   const idle =
     claim.idleMinutes === null ? '?' : `${Math.round(claim.idleMinutes)}m`;
   const parked = claim.waitingOnHuman ? `, waiting on ${claim.waitingOn}` : '';
-  const silent = isSilent(claim)
-    ? `; silent past ${HEARTBEAT_STALE_MINUTES}m, still held: if its drain is gone, take it with wip claim --force`
-    : '';
+  const silent = !isSilent(claim)
+    ? ''
+    : claim.idleMinutes === null
+    ? '; Last touch unreadable, held until released or taken with wip claim --force'
+    : `; silent past ${HEARTBEAT_STALE_MINUTES}m, still held: if its drain is gone, take it with wip claim --force`;
   const inferred = claim.device
     ? ''
     : '; no Device line, held because the holder is a drain';

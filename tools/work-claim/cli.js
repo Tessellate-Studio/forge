@@ -597,7 +597,7 @@ async function refuseBusyDevice(deviceName, me, force) {
     isMine(c, me)
   );
   if (verdict.ok) {
-    return;
+    return null;
   }
   const name = verdict.device.label;
 
@@ -621,7 +621,10 @@ async function refuseBusyDevice(deviceName, me, force) {
         `Taking the ${name} from ${h.heldBy} (${h.testId}, last touch ${idle} ago) — tell them.`
       )
     );
-    return;
+
+    // Written into the claim as `Took over:`, which is what retires the
+    // holder's claims on its other tests (claim-lib supersedes).
+    return h.heldBy;
   }
   console.error(
     chalk.yellow(
@@ -682,9 +685,16 @@ async function claim(target, opts) {
     process.exit(2);
   }
 
-  if (opts.device) {
-    await refuseBusyDevice(opts.device, me, opts.force);
-  }
+  // Gate every claim the board will count as holding a phone, with the
+  // board's own rule (claim-lib claimedDevice): a `drain-…` claim with no
+  // --device holds the Pixel, so it is checked like one (forge#233).
+  const {
+    claimedDevice,
+  } = require('../../skills/device-test/scripts/claim-lib');
+  const lockDevice = claimedDevice({ device: opts.device, heldBy: me.heldBy });
+  const tookOver = lockDevice
+    ? await refuseBusyDevice(lockDevice.key, me, opts.force)
+    : null;
 
   // Already ours — refresh the heartbeat instead of stacking a second claim.
   const mine = existing.find(e => e.claim.held && isMine(e.claim, me));
@@ -699,6 +709,7 @@ async function claim(target, opts) {
     docs: opts.doc || [],
     related: opts.related || (await relatedRefs(repo, number)),
     device: opts.device || null,
+    tookOver,
     waitingOn: opts.waitingOn,
   });
 

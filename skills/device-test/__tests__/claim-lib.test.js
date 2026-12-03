@@ -44,6 +44,7 @@ const claim = (over = {}) => {
       at: minutesAgo(over.age || 5),
       lastTouch: minutesAgo(over.idle === undefined ? 1 : over.idle),
       waitingOn: over.waitingOn,
+      tookOver: over.tookOver,
       held: over.held,
     }),
   });
@@ -84,6 +85,11 @@ describe('naming a device', () => {
 describe('the Device field rides on the ordinary work claim', () => {
   it('reads back the device it was posted with', () => {
     expect(claim().device).toBe('pixel');
+  });
+
+  it('reads back who a --force took the phone from, and omits it otherwise', () => {
+    expect(claim({ tookOver: 'drain-a' }).tookOver).toBe('drain-a');
+    expect(claim().tookOver).toBeNull();
   });
 
   it('leaves a PR claim with no device exactly as it was', () => {
@@ -242,10 +248,29 @@ describe('a taken-over claim cannot come back (review 2026-09-25)', () => {
       age: 90,
       idle: 90,
     });
-    const taker = claim({ id: 200, heldBy: 'drain-b', testId: 'alate#1032' });
+    const taker = claim({
+      id: 200,
+      heldBy: 'drain-b',
+      testId: 'alate#1032',
+      tookOver: 'drain-a',
+    });
     expect(deviceHolder([crashed, taker], pixel)).toBe(taker);
     expect(losesRaceTo([crashed, taker], pixel, 'drain-b')).toBeNull();
     expect(losesRaceTo([crashed, taker], pixel, 'drain-a')).toBe(taker);
+  });
+
+  it('a plain later claim on another test never retires a quiet live drain', () => {
+    // No Took over line: nobody forced anything, so drain-a, 76 minutes
+    // between touches and still on the phone, keeps it (review 2026-12-03).
+    const quiet = claim({
+      id: 100,
+      heldBy: 'drain-a',
+      testId: 'alate#990',
+      idle: 76,
+    });
+    const sibling = claim({ id: 200, heldBy: 'drain-b', testId: 'alate#1032' });
+    expect(deviceHolder([quiet, sibling], pixel)).toBe(quiet);
+    expect(losesRaceTo([quiet, sibling], pixel, 'drain-b')).toBe(quiet);
   });
 
   it('still races two live claims on DIFFERENT tests', () => {
@@ -291,6 +316,29 @@ describe('wip claim --device fails closed (forge#215)', () => {
     expect(
       deviceClaimVerdict({ claims: [quiet], errors: [] }, 'pixel').reason
     ).toBe('held');
+  });
+
+  it("after my --force, the crashed holder's OTHER tests do not refuse my next claim", () => {
+    const dead = id =>
+      claim({
+        id,
+        heldBy: 'drain-a',
+        testId: `alate#${id}`,
+        age: 90,
+        idle: 90,
+      });
+    const mine = claim({
+      id: 300,
+      heldBy: 'drain-b',
+      testId: 'alate#100',
+      tookOver: 'drain-a',
+    });
+    const v = deviceClaimVerdict(
+      { claims: [dead(100), dead(101), mine], errors: [] },
+      'pixel',
+      c => c.heldBy === 'drain-b'
+    );
+    expect(v).toEqual({ ok: true, device: pixel });
   });
 
   it('a claim on the iPhone does not lock the Pixel', () => {
