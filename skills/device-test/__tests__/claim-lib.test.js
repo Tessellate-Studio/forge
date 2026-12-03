@@ -113,6 +113,15 @@ describe('is the phone busy?', () => {
     expect(deviceHolder([claim({ device: 'iphone' })], pixel)).toBeNull();
   });
 
+  it('ignores a drain claim with no device on a loom test (browser-verified)', () => {
+    const loom = claim({
+      device: null,
+      heldBy: 'drain-1970',
+      testId: 'loom#41',
+    });
+    expect(deviceHolder([loom], pixel)).toBeNull();
+  });
+
   it('ignores a claim with no device by a session that is not a drain', () => {
     // A session fixing a failed test claims the issue without driving the
     // phone; that must not lock the handset.
@@ -229,6 +238,12 @@ describe('a taken-over claim cannot come back (review 2026-09-25)', () => {
   it('keeps it retired after the taker releases', () => {
     const released = claim({ id: 200, heldBy: 'drain-b', age: 2, held: false });
     expect(deviceHolder([parkedDead(), released], pixel)).toBeNull();
+  });
+
+  it('a named --force on the same test retires the old claim at once, silent or not', () => {
+    const dead = claim({ id: 100, heldBy: 'drain-a', idle: 5 });
+    const taker = claim({ id: 200, heldBy: 'drain-b', tookOver: 'drain-a' });
+    expect(deviceHolder([dead, taker], pixel)).toBe(taker);
   });
 
   it('does NOT let a later racer retire a fresh claim on the same test', () => {

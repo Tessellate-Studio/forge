@@ -685,23 +685,35 @@ async function claim(target, opts) {
     process.exit(2);
   }
 
-  // Gate every claim the board will count as holding a phone, with the
-  // board's own rule (claim-lib claimedDevice): a `drain-…` claim with no
-  // --device holds the Pixel, so it is checked like one (forge#233).
-  const {
-    claimedDevice,
-  } = require('../../skills/device-test/scripts/claim-lib');
-  const lockDevice = claimedDevice({ device: opts.device, heldBy: me.heldBy });
-  const tookOver = lockDevice
-    ? await refuseBusyDevice(lockDevice.key, me, opts.force)
-    : null;
-
   // Already ours — refresh the heartbeat instead of stacking a second claim.
+  // Before the device check: my own claims are never rivals, so reading the
+  // whole device queue here could not refuse me.
   const mine = existing.find(e => e.claim.held && isMine(e.claim, me));
   if (mine) {
     await touch(target, opts);
     return;
   }
+
+  // Gate every claim the board will count as holding a phone, with the
+  // board's own rule (claim-lib claimedDevice): a `drain-…` claim with no
+  // --device on a phone app's test holds the Pixel, so it is checked like
+  // one (forge#233).
+  const {
+    claimedDevice,
+  } = require('../../skills/device-test/scripts/claim-lib');
+  const lockDevice = claimedDevice({
+    device: opts.device,
+    heldBy: me.heldBy,
+    testId: `${repo.split('/').pop()}#${number}`,
+  });
+  const tookPhone = lockDevice
+    ? await refuseBusyDevice(lockDevice.key, me, opts.force)
+    : null;
+
+  // Every --force takeover names who it took from, the phone's holder or this
+  // test's: `Took over:` is what retires the old claim (claim-lib supersedes).
+  const tookOver =
+    tookPhone || (live && opts.force && !isMine(live, me) ? live.heldBy : null);
 
   const body = claimBody({
     ...me,

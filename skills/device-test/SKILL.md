@@ -97,7 +97,8 @@ call — not at the top of the turn, not "we checked a few minutes ago" — run
 session holding it: the phone is busy while any open `device-test` issue holds
 a live 🚧 claim naming it (`wip claim … --device`; loom never claims a device
 because it never uses adb), or a live claim by a `drain-…` holder with no
-Device line, which holds the Pixel (forge#233). It prints `? UNREADABLE` — a reason to stop, never
+Device line on a phone app's test (not loom), which holds the Pixel
+(forge#233). It prints `? UNREADABLE` — a reason to stop, never
 "free" — when any queue cannot be read. Two rules follow from how this failed:
 
 - **A completion notification is NOT evidence that a drain stopped.** "No live

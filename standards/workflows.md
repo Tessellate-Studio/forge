@@ -1596,8 +1596,8 @@ on the Pixel. Past **30 minutes with no touch** Devices now says the claim is
 silent but still held, and only a `wip claim --force` takes it: the claim
 it posts names who it took the phone from (`Took over:`), which retires that
 holder's claims on every test on that phone. Touch it every time you drive the device (`wip
-touch <repo>#<n>`). A claim by a `drain-…` holder with no Device line holds
-the Pixel. **Only the claim's own `Last touch` counts for the
+touch <repo>#<n>`). A claim by a `drain-…` holder with no Device line on a
+phone app's test (not loom) holds the Pixel. **Only the claim's own `Last touch` counts for the
 phone** — not activity on the issue, which would refresh every claim on it at
 once, a crashed drain's included. A `--force` takeover retires the claim it
 replaced, so a dead holder's comment never wins the phone back.

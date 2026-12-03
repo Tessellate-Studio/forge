@@ -63,24 +63,6 @@ function describeCounts(counts) {
 }
 
 /**
- * Held and unreadable phones, worded by dtq's own describeDeviceClaim so the
- * hook and the board cannot say two things about one phone (forge#233). A
- * free phone says nothing: that is the quiet case.
- */
-function describeDevices(devices) {
-  const held = [];
-  const unreadable = [];
-  (devices || []).forEach(({ device, claim, error }) => {
-    if (error) {
-      unreadable.push(`${device.label} (${error})`);
-    } else if (claim) {
-      held.push({ device, claim });
-    }
-  });
-  return { held, unreadable };
-}
-
-/**
  * @param {Array<{key: string, repo: string, items?: object[], error?: string}>} results
  *   what queue-lib's collect() resolves to
  * @param {Array<{device: object, claim?: object, error?: string}>} [devices]
@@ -107,9 +89,16 @@ function summariseQueue(results, devices) {
     }
   });
 
-  const phones = describeDevices(devices);
-  const phonesSpeak = phones.held.length || phones.unreadable.length;
-  if (lines.length === 0 && unreadable.length === 0 && !phonesSpeak) {
+  // Phones: resolveDevices gives every device the same error or none. A
+  // free phone says nothing; that is the quiet case (forge#233).
+  const held = (devices || []).filter(d => d.claim);
+  const phonesError = ((devices || []).find(d => d.error) || {}).error;
+  if (
+    lines.length === 0 &&
+    unreadable.length === 0 &&
+    !held.length &&
+    !phonesError
+  ) {
     return null; // every queue read, nothing pending — a valid, quiet result
   }
 
@@ -120,10 +109,8 @@ function summariseQueue(results, devices) {
   if (unreadable.length) {
     parts.push(`could not read ${unreadable.join(', ')}`);
   }
-  phones.held.forEach(({ device }) =>
-    parts.push(`${device.label.split(/[ ,]/)[0]} held`)
-  );
-  if (phones.unreadable.length) {
+  held.forEach(({ device }) => parts.push(`${device.short} held`));
+  if (phonesError) {
     parts.push('phones unreadable');
   }
 
@@ -135,13 +122,13 @@ function summariseQueue(results, devices) {
       ? `Could not read the queue for: ${unreadable.join(', ')}. ` +
         'That is not the same as nothing pending — do not report those repos as clear.'
       : '',
-    phones.held.length
-      ? `Phones in use:\n${phones.held
+    held.length
+      ? `Phones in use:\n${held
           .map(({ device, claim }) => `- ${describeDeviceClaim(device, claim)}`)
           .join('\n')}`
       : '',
-    phones.unreadable.length
-      ? `Could not read who holds: ${phones.unreadable.join('; ')}. ` +
+    phonesError
+      ? `Could not read who holds the phones: ${phonesError}. ` +
         'Do not drive a phone until `dtq` reads its Devices block.'
       : '',
     "This is informational only — don't act on it unless the user asks. " +

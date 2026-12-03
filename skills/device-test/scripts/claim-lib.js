@@ -38,20 +38,6 @@
 // It is advisory, not enforced — nothing can stop a raw `adb` command. It
 // removes the ambiguity, which is what actually went wrong.
 
-const path = require('path');
-
-// The work claim's own abandonment window: the only timeout that frees a phone.
-const { STALE_MINUTES } = require(path.join(
-  __dirname,
-  '..',
-  '..',
-  '..',
-  'tools',
-  'work-claim',
-  'lib',
-  'claim.js'
-));
-
 /** No touch for this long and a device claim reads as SILENT: the board says
  *  so, and a `--force` takeover posted after it retires the claim. It does
  *  NOT free the phone on its own (forge#233). */
@@ -59,6 +45,10 @@ const HEARTBEAT_STALE_MINUTES = 30;
 
 /** The holder name every drain picks (`drain-` + 4 hex, SKILL.md Step 0). */
 const DRAIN_HOLDER = /^drain-/i;
+
+/** Queue apps whose tests never touch a phone: loom is browser-verified, and
+ *  SKILL.md has drains claim its tests with no --device. */
+const NO_PHONE_APPS = /^loom#/i;
 
 /**
  * The physical devices, claimed independently: a drain can hold the Pixel
@@ -70,6 +60,7 @@ const DEVICES = [
     key: 'pixel',
     serial: '804KPSL1724518',
     label: 'Pixel, Android',
+    short: 'Pixel',
     adb: true,
     waitsOnHuman: false,
   },
@@ -77,6 +68,7 @@ const DEVICES = [
     key: 'iphone',
     serial: 'iphone',
     label: 'iPhone — TestFlight, no adb',
+    short: 'iPhone',
     adb: false,
 
     // Every step on this device is someone's hands, so its claims sit at
@@ -107,13 +99,15 @@ function deviceFor(name) {
 
 /**
  * The phone a claim on a device-test issue is about, or null when none: its
- * Device line, else the adb handset when the holder is a drain.
+ * Device line, else the adb handset when the holder is a drain on a phone
+ * app's test (`testId` is `<app>#<n>`).
  */
 function claimedDevice(claim) {
   if (claim.device) {
     return deviceFor(claim.device);
   }
-  return DRAIN_HOLDER.test(String(claim.heldBy || '').trim())
+  const drain = DRAIN_HOLDER.test(String(claim.heldBy || '').trim());
+  return drain && !NO_PHONE_APPS.test(claim.testId || '')
     ? deviceFor(null)
     : null;
 }
@@ -133,17 +127,16 @@ function isSilent(claim) {
  * deviceHolder, so they cannot disagree (forge#233).
  *
  * Held, not abandoned, and about this phone. Abandoned is the work claim's
- * seven days of silence; an unreadable timestamp is NOT abandoned here,
- * because for a phone "unknown" must never read as free.
+ * own `stale` (seven days of silence), with one exception: an unreadable
+ * timestamp, which the protocol counts as stale, still holds here, because
+ * for a phone "unknown" must never read as free.
  */
 function holdsDevice(claim, device) {
-  if (!claim || !claim.held || claimedDevice(claim) !== device) {
-    return false;
-  }
-  return (
-    claim.waitingOnHuman ||
-    claim.idleMinutes === null ||
-    claim.idleMinutes <= STALE_MINUTES
+  return Boolean(
+    claim &&
+      claim.held &&
+      claimedDevice(claim) === device &&
+      (!claim.stale || claim.idleMinutes === null)
   );
 }
 
@@ -177,20 +170,13 @@ function takenOver(earlier, later) {
   return posted - touched > HEARTBEAT_STALE_MINUTES * 60000;
 }
 
-/** The holders a claim's `Took over` line names (`wip claim --force`). */
-function tookOverFrom(claim) {
-  return String(claim.tookOver || '')
-    .split(',')
-    .map(h => h.trim())
-    .filter(Boolean);
-}
-
 /**
- * Has `later` retired `c`? On the same test, by the silence rule above. On
- * another test, only when `later` took this phone from `c`'s holder BY NAME
- * (`Took over:`, written by `wip claim --force`): a crashed drain holding
- * fourteen tests is cleared by one forced claim, but a sibling's plain claim
- * never retires a live drain however long it has been quiet (forge#233).
+ * Has `later` retired `c`? When `later` names `c`'s holder in `Took over:`
+ * (`wip claim --force` writes it), on any test on this phone: a crashed drain
+ * holding fourteen tests is cleared by one forced claim, but a sibling's plain
+ * claim never retires a live drain however long it has been quiet
+ * (forge#233). On the same test, also by the silence rule above, which is
+ * how claims posted before `Took over:` existed still retire.
  */
 function supersedes(later, c, device) {
   if (
@@ -199,14 +185,11 @@ function supersedes(later, c, device) {
   ) {
     return false;
   }
+  const named = later.tookOver === c.heldBy;
   if (later.testId === c.testId) {
-    return takenOver(c, later);
+    return named || takenOver(c, later);
   }
-  return (
-    device !== undefined &&
-    claimedDevice(later) === device &&
-    tookOverFrom(later).includes(c.heldBy)
-  );
+  return named && claimedDevice(later) === device;
 }
 
 function current(claims, device) {
@@ -224,8 +207,13 @@ function current(claims, device) {
  * holder — the same verdict `losesRaceTo` gives the later drain.
  */
 function deviceHolder(claims, device) {
-  const live = current(claims, device).filter(c => holdsDevice(c, device));
-  return live.length ? live.sort(byCommentId)[0] : null;
+  return holderAmong(current(claims, device), device);
+}
+
+/** The earliest claim holding `device` among claims already retired by
+ *  `current`, or null. */
+function holderAmong(live, device) {
+  return live.filter(c => holdsDevice(c, device)).sort(byCommentId)[0] || null;
 }
 
 /**
@@ -240,7 +228,7 @@ function deviceHolder(claims, device) {
  */
 function losesRaceTo(claims, device, myHeldBy) {
   const live = current(claims, device);
-  const holder = deviceHolder(
+  const holder = holderAmong(
     live.filter(c => c.heldBy !== myHeldBy),
     device
   );
@@ -296,10 +284,21 @@ function deviceClaimVerdict(read, deviceName, isMine = () => false) {
   const rivals = current((read && read.claims) || [], device).filter(
     c => !isMine(c)
   );
-  const holder = deviceHolder(rivals, device);
+  const holder = holderAmong(rivals, device);
   return holder
     ? { ok: false, reason: 'held', device, holder }
     : { ok: true, device };
+}
+
+/** Why a held claim may need a takeover, for the board line; '' when live. */
+function silenceNote(claim) {
+  if (!isSilent(claim)) {
+    return '';
+  }
+  if (claim.idleMinutes === null) {
+    return '; Last touch unreadable, held until released or taken with wip claim --force';
+  }
+  return `; silent past ${HEARTBEAT_STALE_MINUTES}m, still held: if its drain is gone, take it with wip claim --force`;
 }
 
 /** One-line summary for the board: which phone, which test, who. */
@@ -310,11 +309,7 @@ function describeDeviceClaim(device, claim) {
   const idle =
     claim.idleMinutes === null ? '?' : `${Math.round(claim.idleMinutes)}m`;
   const parked = claim.waitingOnHuman ? `, waiting on ${claim.waitingOn}` : '';
-  const silent = !isSilent(claim)
-    ? ''
-    : claim.idleMinutes === null
-    ? '; Last touch unreadable, held until released or taken with wip claim --force'
-    : `; silent past ${HEARTBEAT_STALE_MINUTES}m, still held: if its drain is gone, take it with wip claim --force`;
+  const silent = silenceNote(claim);
   const inferred = claim.device
     ? ''
     : '; no Device line, held because the holder is a drain';
