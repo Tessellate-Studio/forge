@@ -536,8 +536,10 @@ the sweep. `safe-merge` accepts a lockfile + `docs/` diff (badige#117).
   something moved (a verdict expired, an alert cleared, a new advisory). If
   nothing changed, no entry and no PR — silence is correct. When an entry *is*
   warranted with no fix PR, open one docs-only PR and merge it in the same run
-  through `apps/alate/scripts/merge-on-green.sh <pr> --squash` run from that
-  repo's checkout. Do not leave it open for a later run.
+  through forge-merge, `node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/repo> --pr <pr>`
+  (squash by default), run from an up-to-date, clean `master` checkout of that
+  repo (alate retired its `merge-on-green.sh` on 2026-12-03, alate#2175).
+  Do not leave it open for a later run.
 - Before finishing, `gh api --paginate "repos/<owner/repo>/pulls?state=open&per_page=100" --jq '.[] | select(.head.ref | test("security-sweep")) | .number'`
   must show nothing this sweep opened.
 
