@@ -17,7 +17,7 @@
 
 const path = require('path');
 
-const { STATUS } = require(path.join(
+const { STATUS, describeDeviceClaim } = require(path.join(
   __dirname,
   '..',
   '..',
@@ -65,9 +65,11 @@ function describeCounts(counts) {
 /**
  * @param {Array<{key: string, repo: string, items?: object[], error?: string}>} results
  *   what queue-lib's collect() resolves to
+ * @param {Array<{device: object, claim?: object, error?: string}>} [devices]
+ *   what queue-lib's fetchDeviceClaims() resolves to
  * @returns {{systemMessage: string, context: string} | null} null = stay quiet
  */
-function summariseQueue(results) {
+function summariseQueue(results, devices) {
   const totals = { open: 0, human: 0, failed: 0, 'needs-build': 0, parked: 0 };
   const lines = [];
   const unreadable = [];
@@ -87,7 +89,16 @@ function summariseQueue(results) {
     }
   });
 
-  if (lines.length === 0 && unreadable.length === 0) {
+  // Phones: resolveDevices gives every device the same error or none. A
+  // free phone says nothing; that is the quiet case (forge#233).
+  const held = (devices || []).filter(d => d.claim);
+  const phonesError = ((devices || []).find(d => d.error) || {}).error;
+  if (
+    lines.length === 0 &&
+    unreadable.length === 0 &&
+    !held.length &&
+    !phonesError
+  ) {
     return null; // every queue read, nothing pending — a valid, quiet result
   }
 
@@ -98,6 +109,10 @@ function summariseQueue(results) {
   if (unreadable.length) {
     parts.push(`could not read ${unreadable.join(', ')}`);
   }
+  held.forEach(({ device }) => parts.push(`${device.short} held`));
+  if (phonesError) {
+    parts.push('phones unreadable');
+  }
 
   const context = [
     lines.length
@@ -106,6 +121,15 @@ function summariseQueue(results) {
     unreadable.length
       ? `Could not read the queue for: ${unreadable.join(', ')}. ` +
         'That is not the same as nothing pending — do not report those repos as clear.'
+      : '',
+    held.length
+      ? `Phones in use:\n${held
+          .map(({ device, claim }) => `- ${describeDeviceClaim(device, claim)}`)
+          .join('\n')}`
+      : '',
+    phonesError
+      ? `Could not read who holds the phones: ${phonesError}. ` +
+        'Do not drive a phone until `dtq` reads its Devices block.'
       : '',
     "This is informational only — don't act on it unless the user asks. " +
       'Run `dtq` for the live board, or /forge:device-test to drain it.',

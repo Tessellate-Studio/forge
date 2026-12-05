@@ -96,7 +96,9 @@ call — not at the top of the turn, not "we checked a few minutes ago" — run
 `dtq` and read its **Devices** block fresh. It names, per phone, the test and
 session holding it: the phone is busy while any open `device-test` issue holds
 a live 🚧 claim naming it (`wip claim … --device`; loom never claims a device
-because it never uses adb). It prints `? UNREADABLE` — a reason to stop, never
+because it never uses adb), or a live claim by a `drain-…` holder with no
+Device line on a phone app's test (not loom), which holds the Pixel
+(forge#233). It prints `? UNREADABLE` — a reason to stop, never
 "free" — when any queue cannot be read. Two rules follow from how this failed:
 
 - **A completion notification is NOT evidence that a drain stopped.** "No live
@@ -295,9 +297,13 @@ untested for no stated reason.
      Say who holds it, which test, when it last touched the phone, and what
      it's waiting on; then stop **the device half of the drain**. Fetching,
      reading, reporting and every **loom** item are still fine — those never
-     touch the handset; `adb` is what's off-limits. A device claim is alive
-     whenever it was touched inside the last 30 minutes, **however long ago it
-     was taken**, and one marked `Waiting on: human` is alive indefinitely.
+     touch the handset; `adb` is what's off-limits. A held device claim is
+     alive until it is released, its test closes, or it is taken over:
+     **silence does not free the phone** (forge#233). Past 30 minutes with no
+     touch, Devices adds "silent … still held": take it with `--force` only
+     when you know its drain is gone (the owner says so, or its session is
+     dead). One `--force` takes the phone from every holder at once: its
+     claim names them all on a `Took over:` line.
    - **Free** → pick a holder name once (`drain-` + 4 random hex) and pass
      `--holder <it>` to EVERY `wip` call this drain makes — you share the
      launching session's id, so without it you and a sibling drain are the
@@ -709,9 +715,10 @@ the `claimed` label; a test left open as `failed` or `needs-build` is still
 released — the claim is about who is on it now, not whether it is done.
 
 Do this even when the drain failed, stopped early, or found nothing. Releasing
-is the signal that the phone is free — nothing else is. The no-touch window
-only covers a session that *crashed*; a session that finished and left a claim
-standing has told everyone else the device is busy. Then run `dtq` and confirm
+is the signal that the phone is free — nothing else is. No timeout frees the
+phone short of the work claim's seven days; a session that finished and left
+a claim standing has told everyone else the device is busy until someone
+takes it with `--force`. Then run `dtq` and confirm
 Devices reads `free`.
 
 One table: item · app · verdict (✅ code-verified, no device — with the evidence

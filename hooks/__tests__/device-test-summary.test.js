@@ -107,6 +107,74 @@ describe('summariseQueue', () => {
   });
 });
 
+describe('summariseQueue — who holds the phones (forge#233)', () => {
+  // The same verdict dtq's Devices block prints: resolveDevices over parsed
+  // claims, so the hook and the board cannot describe one phone two ways.
+  const { resolveDevices } = require(path.join(
+    __dirname,
+    '..',
+    '..',
+    'skills',
+    'device-test',
+    'scripts',
+    'queue-lib.js'
+  ));
+  const { parseClaim } = require(path.join(
+    __dirname,
+    '..',
+    '..',
+    'tools',
+    'work-claim',
+    'lib',
+    'claim.js'
+  ));
+  const fx = require(path.join(
+    __dirname,
+    '..',
+    '..',
+    'skills',
+    'device-test',
+    '__tests__',
+    'fixtures',
+    'forge-233-claims.json'
+  ));
+
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(Date.parse('2026-12-03T12:10:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const drain1970 = () => {
+    const { testId, comment } = fx.case2_drain1970_no_device_held;
+    return { ...parseClaim(comment), testId };
+  };
+
+  it('names the drain holding the Pixel, even with no Device line', () => {
+    const out = summariseQueue(
+      [repo('alate', [issue(2223)])],
+      resolveDevices([drain1970()])
+    );
+    expect(out.context).toContain('Pixel');
+    expect(out.context).toContain('alate#2223 claimed by drain-1970');
+    expect(out.systemMessage).toContain('Pixel held');
+  });
+
+  it('says the phones could not be read, never that they are free', () => {
+    const out = summariseQueue(
+      [repo('alate', [])],
+      resolveDevices([], ['loom: HTTP 502'])
+    );
+    expect(out).not.toBeNull();
+    expect(out.systemMessage).toContain('phones unreadable');
+    expect(out.context).toContain('Do not drive a phone');
+    expect(out.context).not.toMatch(/\bfree\b/);
+  });
+
+  it('stays quiet when nothing is pending and every phone is free', () => {
+    expect(summariseQueue([repo('alate', [])], resolveDevices([]))).toBeNull();
+  });
+});
+
 describe('unreadableNotice', () => {
   it('says the queue could not be read rather than saying nothing', () => {
     const out = unreadableNotice('did not finish in 12s');
