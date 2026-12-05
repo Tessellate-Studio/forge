@@ -408,11 +408,12 @@ good PRs and destroys feedback speed, so the bulk of E2E runs _post_-merge.
    says what changed and why (end with the repo's Co-Authored-By trailer). Only
    commit/push when the change is verified and the user is happy — don't push to
    `master` directly.
-2. **Open the PR as a DRAFT, get CI green, and hand it back.** The owner
-   decides when it is ready to test and take a real look (owner decision
-   2026-09-11, confirmed 2026-09-18). Do not mark it ready yourself. **When the
-   owner marks it ready or says merge**, run the gated merge as
-   `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Merge on green" gives it
+2. **Mark the PR ready and merge it on green yourself. Do not hand it back.**
+   (Owner decision 2026-12-05, replacing "open as draft, the owner promotes".)
+   A PR may be a draft while work is still moving; once this step's work is
+   done, mark it ready (`gh pr ready <n>` on the laptop; in a cloud session <!-- porcelain-ok: laptop -->
+   `gh api -X POST repos/<owner>/<repo>/pulls/<n>/ccr/ready_for_review`) and run the gated merge as
+   `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Finished PRs go ready and merge on green" gives it
    (`forge-merge`: `node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>`,
    from the repo's checkout; it waits for CI, asks the device-test queue, runs
    the repo's pre-merge checks, merges pinned to the checked head and confirms
@@ -425,11 +426,17 @@ good PRs and destroys feedback speed, so the bulk of E2E runs _post_-merge.
    merges instantly while reporting the same success it gives when it genuinely
    waited. There is no repo-capability probe to run any more — the branch that
    check used to select is unreachable.
-   "Draft, CI green, handed back" is the normal end state. Name the PR and
-   say it's ready for the owner's look. Don't hand back a draft that is red or
-   behind `master`. Full rule: `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` →
-   "Draft first, then merge on green" / `${CLAUDE_PLUGIN_ROOT}/standards/anti-patterns.md`
-   → "Draft first; merge on green once the owner says ready".
+   **When it goes red, fix it without asking:** read the failing check
+   (`gh run view <id> --log-failed`), fix the cause on the branch, push, run
+   the merge again; a runner or network blip gets `gh run rerun <id> --failed`
+   instead; behind or conflicting, merge the base in first. Stop after three
+   fix rounds on the same failure and report the failing line.
+   **Hold it as a draft, with the reason in the report, only** for a
+   `decision` / `manual run list` PR, an outward-facing or hard-to-reverse
+   change the owner hasn't named, an owner "hold", or a hold the repo's
+   CLAUDE.md names. "Merged" (confirmed from the PR's state) is the normal end
+   state. Full rule: `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` →
+   "Finished PRs go ready and merge on green".
 3. **Ship it — publish the production OTA right after merge, without being
    asked.** If the app ships JS via over-the-air update and the merged diff
    is JS/asset-only, publishing it to the app's live channel is

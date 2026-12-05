@@ -20,7 +20,7 @@ function briefing(root) {
     '3. Follow the forge skill for your work: skills/build-feature/SKILL.md for a code change, bug fix or CI change; skills/plan/SKILL.md for a decision; skills/device-test/SKILL.md for a device test.',
     '',
     'Read the standards sections your task touches, by heading (headings first, not whole files):',
-    '- standards/workflows.md: "Draft first, then merge on green" before any PR; "Work claims" before editing an issue you own; "Root-cause fixes, not band-aids" and "Bug-fix pre-flight" on a bug; "Quality pass before commit" before a commit; "Summary markers" for your report.',
+    '- standards/workflows.md: "Finished PRs go ready and merge on green" before any PR; "Work claims" before editing an issue you own; "Root-cause fixes, not band-aids" and "Bug-fix pre-flight" on a bug; "Quality pass before commit" before a commit; "Summary markers" for your report.',
     '- standards/anti-patterns.md before writing code; standards/authoritative-claims.md for anything you claim.',
     'A read-only task (search, read, review) reads only what bears on its report.',
     '',
