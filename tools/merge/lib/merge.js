@@ -6,7 +6,7 @@
 // alate#2176). This is the one route:
 //
 //   1. the PR's state (already merged or closed → say so, stop; a draft →
-//      refuse, because promoting it is the owner's call);
+//      refuse, because a draft is held on purpose);
 //   2. checks-gate, run as it is, so its waiting rules live in one place,
 //      on the head commit read in step 1 (the one step 5 pins);
 //   3. the device-test queue — the rule the merge-gate hook enforces on a
@@ -42,6 +42,7 @@ const EXIT = {
   WOULD_MERGE: 0,
   UNKNOWN: 1,
   USAGE: 2,
+
   // checks-gate's own codes, so a red gate reads the same from either tool.
   CHECKS_RED: GATE.RED,
   NO_CHECKS: GATE.NO_CHECKS,
@@ -85,8 +86,9 @@ const readPr = (prView, label) => when =>
 /**
  * The first step of every merge route: read the PR and stop on one that
  * cannot be merged now. `{start}` is the PR to merge; `{fail}` ends the run.
- * Merged or closed already: say so. A draft: refuse, because marking it
- * ready is the owner's call (and GitHub would refuse it anyway).
+ * Merged or closed already: say so. A draft: refuse, because a draft is
+ * held on purpose; a finished PR is marked ready first (and GitHub would
+ * refuse a draft anyway).
  */
 async function readStart(prView, label) {
   const first = await readPr(prView, label)('at the start');
@@ -104,7 +106,7 @@ async function readStart(prView, label) {
     return {
       fail: done(
         'REFUSED',
-        `${label} is a draft: marking it ready is the owner's call`
+        `${label} is a draft, so it is held: if the work is finished, mark it ready (gh pr ready) and run again`
       ),
     };
   }
@@ -232,6 +234,7 @@ async function mergePr({
 
   for (const check of preMerge) {
     const out = await runCheck(check, start);
+
     // Any exit code is the check's answer; read the output to tell a refusal
     // from a crash. No exit code at all: it did not start, or did not finish.
     if (typeof out.code !== 'number') {
@@ -313,6 +316,7 @@ async function pinnedMerge({
       `the head moved from ${sha} to ${head.headRefOid} after the checks; run again`
     );
   }
+
   // Before any merge call, dry run included: a WOULD MERGE on a PR GitHub
   // calls conflicting is a false answer (alate#2233, forge#229).
   if (head.mergeable === false) {
@@ -328,6 +332,7 @@ async function pinnedMerge({
       `could not tell whether ${label} can merge (GitHub said mergeable: ${head.mergeable}); run again`
     );
   }
+
   // Every gate has answered: a dry run (a shadow next to another route,
   // alate#2175) stops here, at the one step that changes anything.
   if (dryRun) {

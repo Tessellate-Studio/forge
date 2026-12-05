@@ -60,8 +60,8 @@ All in `forge/standards/workflows.md` unless noted:
 
 - **Branch placement** — task doesn't fit the current branch → cut
   `fix|feat|docs|chore/<slug>` off the default branch automatically; don't ask.
-- **Draft first** — PRs open as DRAFT; the owner marks ready, then merge when CI passes
-  (carve-outs in `anti-patterns.md`).
+- **Merge on green** — the agent marks a finished PR ready, merges it when CI passes and fixes red itself
+  (held drafts only for the carve-outs in `anti-patterns.md`).
 - **Orphan-branch fixes** — port to a fresh branch off default automatically.
 - **Concurrent sessions** — worktree-isolate every task; SHA-explicit git;
   verify `HEAD` before every commit/push (`anti-patterns.md`).

@@ -23,8 +23,8 @@ process is a defect, whatever else shipped.
 | Tier | Process | Home |
 |---|---|---|
 | **Critical** | OWASP / security triage | `security-triage.md` |
-| **Critical** | Everything through a PR; nothing committed to `master` | "Draft first, then merge on green" |
-| **Critical** | PRs open as draft; the owner promotes and merges | same |
+| **Critical** | Everything through a PR; nothing committed to `master` | "Finished PRs go ready and merge on green" |
+| **Critical** | The agent marks a finished PR ready, merges it on green and fixes red itself | same |
 | **Critical** | A merge is confirmed by the PR's state, never an exit code | same |
 | **Critical** | Work claims and device claims (`wip`) | "Work claims", "Claiming the device" |
 | **Critical** | Failing test first; suite green before commit | `anti-patterns.md` |
@@ -227,25 +227,49 @@ pruning marker can't exist. What actually generated a contradiction at every
 merge was pairing a mandatory rename with auto-delete, and naming the repo
 setting as the deciding input removes it.
 
-## Draft first, then merge on green — the owner decides when a PR is ready
+## Finished PRs go ready and merge on green — no human in the loop
 
-**Open PRs as DRAFT.** Get CI green on the draft and hand it back; the draft
-is where work continues until the owner is ready to test it and take a real
-look. **Promoting a draft to ready is the owner's call, never the agent's.**
-Once the owner marks it ready or says "merge", merge as soon as CI is green,
-through the gated routes below, without asking again. (Owner decision
-2026-09-11, confirmed 2026-09-18, reversing the 2026-08-19 "open ready, merge
-without being told" directive. The reason: the owner wants a real look before
-anything lands, and merge-on-green skipped it.)
+**A PR may sit as a draft while the work is still moving** (the cheap CI gates
+run on a draft). **When the work is finished** (tests green, quality pass done,
+any owed device test enqueued), **the agent marks it ready and merges it on
+green itself**, through `forge-merge` below. Nobody is asked, and the turn does
+not end on "ready for your look".
 
-"Draft, CI green, handed back" IS an end state. Say it plainly and name the
-PR. Don't ask "should I merge?" on every turn: the owner will say when. Keep
-a waiting draft current (see [`anti-patterns.md` → "Draft first"](./anti-patterns.md)).
+**When it goes red, the agent fixes it, without asking.** Read the failing
+check (`gh run view <id> --log-failed`), fix the cause on the same branch,
+push, and run `forge-merge` again. A red that is not the PR's fault (a runner
+or network blip) gets `gh run rerun <id> --failed`, not a code change. Behind
+or conflicting with the base: merge the base in, resolve, push, run again.
+Stop after **three fix rounds on the same failure** and report it with the
+failing log line: that is a stuck PR, not a question.
 
-**Automated sources are unchanged for now.** crash-monitor, status-check,
+(Owner decision 2026-12-05, reversing the 2026-09-11 "PRs open as draft;
+promoting is the owner's call" rule. The reason: build-feature always reached
+a step that waited on a human, so work only moved when the owner pressed
+enter. The look now happens on the merged result and in the device-test
+queue.)
+
+**Held for a human, and only these** (a held PR stays a **draft**, with the
+reason in the report; draft now means "held on purpose", which is why
+`forge-merge` still refuses one):
+
+- **`decision` and `manual run list` PRs**: the owner's merge IS the answer
+  (see "Closing, and linking decisions" and "Manual steps are PRs" below).
+- **Outward-facing or hard-to-reverse changes** the owner hasn't named (a
+  public API, a destructive migration, a published page), or anything the
+  owner asked to hold: [`anti-patterns.md` → "Merge on green by default"](./anti-patterns.md).
+- **A repo's own hold rule**, stated in its CLAUDE.md (e.g. alate holds PRs
+  touching `.github/workflows/` or `CODEOWNERS` for an adversarial read and
+  the owner's ready click).
+
+An open device test that still verifies the PR is not a hold to report:
+`forge-merge` refuses it on its own and the queue drains it. Keep a held draft
+current with the base (merge it in, CI green) so it is mergeable the moment
+the owner says yes.
+
+**Automated sources are unchanged.** crash-monitor, status-check,
 security-sweep and roadmap-pulse still merge through `safe-merge` under
-their own confidence gates. Whether they should also stop at draft is an open
-owner question, not decided here.
+their own confidence gates.
 
 **Merge through a route that cannot merge before CI is green.** There are
 exactly two, and the `[enforced]` hook below refuses everything else:
@@ -274,7 +298,8 @@ for, in every repo.** Run it from the repo's checkout:
 node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
 ```
 
-In order, it: refuses a draft (marking it ready is the owner's call); waits
+In order, it: refuses a draft (a draft is held on purpose; mark a finished
+PR ready first: `gh pr ready <n>` on the laptop, `gh api -X POST repos/<owner>/<repo>/pulls/<n>/ccr/ready_for_review` in a cloud session); waits <!-- porcelain-ok: laptop -->
 for CI through checks-gate, on the exact head commit it will merge; asks the
 device-test queue (the hook cannot see a merge made inside a script, so the
 script asks); runs the repo's own pre-merge checks from `.forge/merge.json`

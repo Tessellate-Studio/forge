@@ -117,7 +117,8 @@ describe('stops before merging', () => {
       'closed without merging',
     ],
     [{ views: [new Error('HTTP 404')] }, RESULT.UNKNOWN, 'could not read'],
-    // Promoting a draft is the owner's call: stop now, not after a 2 h wait.
+
+    // A draft is held on purpose: stop now, not after a 2 h wait.
     [{ views: [pull({ isDraft: true })] }, RESULT.REFUSED, 'draft'],
   ])('on the PR state %#', async (over, result, words) => {
     const out = await run(over);
@@ -134,6 +135,7 @@ describe('stops before merging', () => {
   ])('on checks-gate exit %i', async (code, result) => {
     const out = await run({ gate: { code, line: 'RESULT: something' } });
     expect(out.result).toBe(result);
+
     // forge-merge's own words on the RESULT line; checks-gate's line is detail.
     expect(out.line).toMatch(`RESULT: ${result} — `);
     expect(out.detail).toBe('RESULT: something');
@@ -150,6 +152,7 @@ describe('stops before merging', () => {
     });
     expect(out).toMatchObject({ result: RESULT.REFUSED, code: EXIT.REFUSED });
     expect(out.line).toMatch('alate#2148 is open');
+
     // The same text the merge-gate hook shows (verification.deviceRefusal).
     expect(out.detail).toBe('the shared refusal text');
   });
@@ -166,6 +169,7 @@ describe('stops before merging', () => {
       loadFails: '.forge/merge.json: preMerge must be …',
     });
     expect(out.result).toBe(RESULT.UNKNOWN);
+
     // Before the CI wait, not two hours after it.
     expect(out.calls.some(c => c.startsWith('gate'))).toBe(false);
     expect(out.line).toMatch('.forge/merge.json');
@@ -329,6 +333,7 @@ describe('parsePreMerge — the repo declares its own checks (.forge/merge.json)
     ['[]'],
     [JSON.stringify({ preMerge: [{ name: 'x', run: 'node a.mjs' }] })],
     [JSON.stringify({ preMerge: [{ run: ['node'] }] })],
+
     // A misspelt key would otherwise read as "no checks": a silent pass.
     [JSON.stringify({ premerge: [{ name: 'x', run: ['node'] }] })],
     [JSON.stringify({})],
