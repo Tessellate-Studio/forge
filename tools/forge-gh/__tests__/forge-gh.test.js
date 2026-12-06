@@ -261,6 +261,8 @@ describe('pr', () => {
         '--body-file',
         'b.md',
         '--draft',
+        '--base',
+        'master',
       ],
       { run, files: { 'b.md': MARKED } }
     );
@@ -330,6 +332,74 @@ describe('pr', () => {
     });
     const r = await cli(['pr', 'list', '--match', 'deps'], { run });
     expect(r.out).toBe('#1\tOPEN\tchore(deps): bump x\t');
+  });
+});
+
+describe('flags a command does not read are refused, nothing sent', () => {
+  test.each([
+    [['issue', 'close', '12', '--body', 'Shipped in #40']],
+    [['issue', 'list', '--labels', 'P1']],
+    [
+      [
+        'pr',
+        'create',
+        '--head',
+        'x',
+        '--title',
+        't',
+        '--body',
+        MARKED,
+        '--assignee',
+        'me',
+      ],
+    ],
+    [['label', 'add', '3', 'bug', '--label', 'P1']],
+  ])('%j', async argv => {
+    const r = await cli(argv);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/does not take/);
+    expect(r.run.calls).toHaveLength(0);
+  });
+});
+
+describe('pr create base and pr list state', () => {
+  test('no --base reads the repo default branch', async () => {
+    const run = fakeRun({
+      '/pulls': JSON.stringify({ html_url: 'u' }),
+      'repos/Tessellate-Studio/litmus': 'main\n',
+    });
+    const r = await cli(
+      [
+        'pr',
+        'create',
+        '--repo',
+        'litmus',
+        '--head',
+        'x',
+        '--title',
+        't',
+        '--body',
+        MARKED,
+      ],
+      { run }
+    );
+    expect(r.code).toBe(0);
+    expect(JSON.parse(run.calls[1].input).base).toBe('main');
+  });
+
+  test('a merged PR lists as MERGED, as pr view says', async () => {
+    const run = fakeRun({
+      '/pulls?': JSON.stringify({
+        number: 5,
+        title: 'feat: z',
+        state: 'closed',
+        merged_at: '2026-12-01',
+        draft: false,
+        labels: [],
+      }),
+    });
+    const r = await cli(['pr', 'list', '--state', 'closed'], { run });
+    expect(r.out).toBe('#5\tMERGED\tfeat: z\t');
   });
 });
 

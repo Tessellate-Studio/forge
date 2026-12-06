@@ -32,7 +32,7 @@ const USAGE = `usage: forge-gh <group> <command> [args] [--repo <owner/name|name
   label remove <n> <label>…
   pr list [--state open|closed|all] [--match <text>]
   pr view <n|branch> [--field <name>]                   JSON, or one field's value
-  pr create --head <branch> --title <t> --body-file <f> [--base master] [--draft]
+  pr create --head <branch> --title <t> --body-file <f> [--base <default branch>] [--draft]
   pr edit <n> [--title <t>] [--body-file <f>]
   pr close <n> [--comment <text>]
 
@@ -241,7 +241,12 @@ const COMMANDS = {
       }
       requireMarkers(body);
       const payload = {
-        base: opts.base || 'master',
+        // The repo's own default branch: litmus's is `main`, not `master`.
+        base:
+          opts.base ||
+          (
+            await run(['api', `repos/${repo}`, '--jq', '.default_branch'])
+          ).trim(),
         head: opts.head,
         title: opts.title,
         body,
@@ -301,6 +306,50 @@ const COMMANDS = {
   },
 };
 
+// The flags each command reads (besides --repo). Anything else is refused, not
+// ignored: `issue close --body …` used to close with exit 0 and post nothing,
+// and `issue list --labels P1` listed every issue (review finding, forge#223).
+const ALLOWED = {
+  issue: {
+    list: ['state', 'label'],
+    view: ['comments'],
+    comment: ['body', 'body-file'],
+    close: ['reason', 'comment', 'comment-file'],
+    reopen: [],
+    create: null, // refused whatever the flags
+  },
+  label: { add: [], remove: [] },
+  pr: {
+    list: ['state', 'match'],
+    view: ['field'],
+    create: ['head', 'title', 'body', 'body-file', 'base', 'draft'],
+    edit: ['title', 'body', 'body-file'],
+    close: ['comment', 'comment-file'],
+    merge: null,
+  },
+};
+
+function checkFlags(group, cmd, opts) {
+  const allowed = ALLOWED[group][cmd];
+  if (!allowed) {
+    return;
+  }
+  const given = Object.keys(opts).filter(
+    k => k !== 'repo' && (k !== 'label' || opts.label.length)
+  );
+  const unknown = given.filter(k => !allowed.includes(k));
+  if (unknown.length) {
+    const takes = allowed.length
+      ? allowed.map(k => `--${k}`).join(', ')
+      : 'no flags but --repo';
+    throw new UsageError(
+      `${group} ${cmd} does not take ${unknown
+        .map(k => `--${k}`)
+        .join(', ')} (it takes ${takes})`
+    );
+  }
+}
+
 const defaultIo = {
   readFile: f => fs.readFileSync(f, 'utf8'),
   readStdin: () => fs.readFileSync(0, 'utf8'),
@@ -328,6 +377,7 @@ async function forgeGh(argv, { run, out, err, originRepo, io = defaultIo }) {
   }
   try {
     const { pos, opts } = parseArgs(rest_);
+    checkFlags(group, cmd, opts);
     const repoName = opts.repo || originRepo();
     if (!repoName) {
       throw new UsageError('no --repo, and the checkout has no GitHub origin');

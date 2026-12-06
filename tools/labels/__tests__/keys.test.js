@@ -115,7 +115,19 @@ describe('no literal emoji-able key after a label flag', () => {
     expect(FLAG.test('-l "$(forge-label P1)"')).toBe(false);
     expect(FLAG.test('--label device-test')).toBe(false);
     expect(FLAG.test('--label failed-ci')).toBe(false);
+    expect(
+      FLAG.test(viaForgeGhDropped('`forge-gh issue list --label P1`'))
+    ).toBe(false);
+    expect(
+      FLAG.test(viaForgeGhDropped('gh x -l P1; forge-gh issue list'))
+    ).toBe(true);
   });
+
+  // forge-gh resolves a key to the repo's live name itself (forge#223), so a
+  // key typed after its --label is the intended form, not a literal to catch.
+  function viaForgeGhDropped(line) {
+    return line.replace(/forge-gh\s[^`;|&]*/g, '');
+  }
   it('forge sources use forge-label', () => {
     const files = execFileSync(
       'git',
@@ -140,7 +152,7 @@ describe('no literal emoji-able key after a label flag', () => {
         .split('\n')
         .forEach(
           (line, i) =>
-            (FLAG.test(line) ||
+            (FLAG.test(viaForgeGhDropped(line)) ||
               (f.startsWith('.github/') && literalInList(line))) &&
             bad.push(`${f}:${i + 1}: ${line.trim()}`)
         );
