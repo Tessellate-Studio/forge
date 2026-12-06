@@ -36,7 +36,7 @@
 'use strict';
 
 const { spawn } = require('child_process');
-const { readCi, readFiles } = require('./lib/github');
+const { readCi, readFiles, readContent } = require('./lib/github');
 const rest = require('../github-rest/lib/rest');
 const { readStart, pinnedMerge } = require('../merge/lib/merge');
 const { mergeOutcome } = require('./lib/outcome');
@@ -45,6 +45,8 @@ const {
   summariseChecks,
   classifyFiles,
   detectDependencyChanges,
+  jsonChangeKind,
+  isContentJudged,
   isRevertOfAutoFix,
   SOURCE_PROFILES,
 } = require('./lib/route');
@@ -183,19 +185,41 @@ async function observeCooldown(repo, paths) {
   };
 }
 
+/**
+ * What moved inside each changed JSON manifest (forge#146), read at the PR's
+ * base and head commits. An unreadable side yields 'unknown', which route.js
+ * judges as strictly as before.
+ */
+async function observeManifestKinds(repo, paths, start) {
+  const kinds = {};
+  await Promise.all(
+    paths.filter(isContentJudged).map(async path => {
+      const [before, after] = await Promise.all([
+        readContent(gh, repo, path, start && start.baseRefOid),
+        readContent(gh, repo, path, start && start.headRefOid),
+      ]);
+      kinds[path] = jsonChangeKind(before, after);
+    })
+  );
+  return kinds;
+}
+
 /** Diff facts. Line counts are production-only, so a big test file never fails the shape check. */
-async function observeDiff(repo, pr) {
+async function observeDiff(repo, pr, start) {
   const files = await readFiles(gh, repo, pr);
   if (!files) {
     return null;
   }
-  const classified = classifyFiles(files.map(file => file.path));
+  const norm = file =>
+    String(file.path).replace(/\\/g, '/').replace(/^\.\//, '');
+  const paths = files.map(norm);
+  const kinds = await observeManifestKinds(repo, paths, start);
+  const classified = classifyFiles(paths, kinds);
   const production = new Set(classified.production);
   let linesAdded = 0;
   let linesRemoved = 0;
   for (const file of files) {
-    const path = String(file.path).replace(/\\/g, '/').replace(/^\.\//, '');
-    if (production.has(path)) {
+    if (production.has(norm(file))) {
       linesAdded += file.additions || 0;
       linesRemoved += file.deletions || 0;
     }
@@ -204,7 +228,9 @@ async function observeDiff(repo, pr) {
     productionFiles: classified.production,
     testFiles: classified.test,
     docFiles: classified.doc,
-    ...detectDependencyChanges(classified.production),
+    releaseFiles: classified.release,
+    manifestKinds: kinds,
+    ...detectDependencyChanges(classified.production, kinds),
     linesAdded,
     linesRemoved,
   };
@@ -412,14 +438,17 @@ async function main() {
   // read on it, and only it is merged. The reads that do not need it run
   // alongside.
   const prView = () => rest.prView(rest.throwing(gh), options.repo, options.pr);
-  const [opened, diff, deviceVerification] = await Promise.all([
+
+  // The diff is read after the start: judging a manifest needs the PR's base
+  // and head commits (forge#146).
+  const [opened, deviceVerification] = await Promise.all([
     readStart(prView, `${options.repo}#${options.pr}`),
-    observeDiff(options.repo, options.pr),
     fetchVerification(options.repo, options.pr),
   ]);
   if (opened.fail) {
     return notMerged(opened.fail);
   }
+  const diff = await observeDiff(options.repo, options.pr, opened.start);
   const head = opened.start.headRefOid;
   const [ci, cooldown] = await Promise.all([
     observeCi(options.repo, head),
