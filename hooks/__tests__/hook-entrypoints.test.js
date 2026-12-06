@@ -51,6 +51,7 @@ describe('every registered context hook', () => {
           FORGE_DEVICE_TEST_STATUS_DISABLE: '1',
           FORGE_FRESHNESS_DISABLE: '1',
           FORGE_SUBAGENT_BRIEFING_DISABLE: '1',
+          FORGE_BUILD_HANDOFF_DISABLE: '1',
         },
       });
       if (out.trim()) {

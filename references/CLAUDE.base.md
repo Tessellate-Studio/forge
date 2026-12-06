@@ -109,7 +109,11 @@ All in `forge/standards/workflows.md` unless noted:
   process, so it never needs restating here.
 - `/forge:plan` — three-tiered planning framework: ADR (tactical), Shape Up
   Pitch (feature scope), RFD (architecture). Auto-triggers in build-feature
-  Step 0; also available standalone for decision-making.
+  Step 0; also available standalone for decision-making. Once a plan or
+  research is done for a feature or fix, the session continues in
+  `/forge:build-feature` with the doc or findings as its planning input
+  (forge `standards/workflows.md` → "Plans and research lead into
+  build-feature").
 - `/forge:roadmap-pulse` — weekly planning-doc honesty pass + RICE-scored priorities.
 - `/forge:new-app` — scaffold a new platform-wired app.
 

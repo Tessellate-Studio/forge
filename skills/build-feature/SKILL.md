@@ -107,6 +107,13 @@ exit it by verifying yourself.
    Tactical → skip or quick ADR. Feature-scope → Shape Up Pitch with research.
    Architecture → RFD with full research. Planning doc must exist before Step 1
    (acceptance criteria). Trivial changes: one-line skip note.
+   **Arrived from a plan or research?** (`/forge:plan` handed off, a plan-mode
+   plan was accepted, or research just finished in this session.) That output
+   IS the planning input: read the decision doc or accepted plan, size it, and
+   go on. Don't re-plan or re-research what it settled. A Pitch/RFD-tier plan
+   that exists only in the chat gets written to `memory/decisions/` from that
+   plan before Step 1, not drafted again from scratch
+   ([`workflows.md` → "Plans and research lead into build-feature"](${CLAUDE_PLUGIN_ROOT}/standards/workflows.md)).
 9. **Greenfield or multi-phase build? Render on a device BEFORE stacking
    phases.** As soon as the scaffold + theme produce a first screen, put pixels
    on a real device/emulator — don't build N more phases on top of an unseen
