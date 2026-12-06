@@ -1,0 +1,39 @@
+{
+  "_source": "Claim comment bodies from GitHub edit history (GraphQL userContentEdits), forge#233, each as it read at editedAt. Verbatim in every field the device decision reads (Claimed by, Device, Started at, Last touch, Waiting on, Claim). Session, Worktree and Related values, comment ids and URLs are synthetic: they name a private machine and a private repo, and forge is public.",
+  "case1_drainB41e_device_held": {
+    "testId": "alate#2223",
+    "editedAt": "2026-12-02T18:28:23Z",
+    "comment": {
+      "id": 9000000001,
+      "html_url": "https://example.invalid/issue#issuecomment-9000000001",
+      "body": "### 🚧 Work claim\n- **Claimed by:** drain-b41e\n- **Session:** `claude --resume 00000000-0000-0000-0000-000000000000` on HOST\n- **Worktree:** `C:\\redacted` (branch `detached`)\n- **Related:** #1\n- **Device:** pixel\n- **Docs:** —\n- **Started at:** 2026-12-02T18:28:18.828Z\n- **Last touch:** 2026-12-02T18:28:18.828Z\n- **Waiting on:** —\n- **Claim:** HELD\n\n_Written by forge (`wip claim`). Another session picking this up: resume the\nsession above rather than starting over, and read the linked docs first. The\nclaim ends when its holder closes it — `wip release` flips **Claim:** to\nRELEASED and drops the label. Only 10080 min of total silence reads\nas abandoned; a claim **Waiting on:** a human never expires._"
+    }
+  },
+  "case2_drain1970_no_device_held": {
+    "testId": "alate#2223",
+    "editedAt": "2026-12-03T11:56:16Z",
+    "comment": {
+      "id": 9000000002,
+      "html_url": "https://example.invalid/issue#issuecomment-9000000002",
+      "body": "### 🚧 Work claim\n- **Claimed by:** drain-1970\n- **Session:** `claude --resume 00000000-0000-0000-0000-000000000000` on HOST\n- **Worktree:** `C:\\redacted` (branch `detached`)\n- **Related:** #1\n- **Docs:** —\n- **Started at:** 2026-12-03T10:40:38.115Z\n- **Last touch:** 2026-12-03T11:56:05.551Z\n- **Waiting on:** —\n- **Claim:** HELD\n\n_Written by forge (`wip claim`). Another session picking this up: resume the\nsession above rather than starting over, and read the linked docs first. The\nclaim ends when its holder closes it — `wip release` flips **Claim:** to\nRELEASED and drops the label. Only 10080 min of total silence reads\nas abandoned; a claim **Waiting on:** a human never expires._"
+    }
+  },
+  "case3_drainC7a2_device_waiting_on_human_held": {
+    "testId": "alate#1997",
+    "editedAt": "2026-12-03T16:29:55Z",
+    "comment": {
+      "id": 9000000003,
+      "html_url": "https://example.invalid/issue#issuecomment-9000000003",
+      "body": "### 🚧 Work claim\n- **Claimed by:** drain-c7a2\n- **Session:** `claude --resume 00000000-0000-0000-0000-000000000000` on HOST\n- **Worktree:** `C:\\redacted` (branch `detached`)\n- **Related:** #1\n- **Device:** pixel\n- **Docs:** —\n- **Started at:** 2026-12-03T15:55:00.120Z\n- **Last touch:** 2026-12-03T16:29:51.867Z\n- **Waiting on:** human — sign in to preview account\n- **Claim:** HELD\n\n_Written by forge (`wip claim`). Another session picking this up: resume the\nsession above rather than starting over, and read the linked docs first. The\nclaim ends when its holder closes it — `wip release` flips **Claim:** to\nRELEASED and drops the label. Only 10080 min of total silence reads\nas abandoned; a claim **Waiting on:** a human never expires._"
+    }
+  },
+  "released_drainC7a2": {
+    "testId": "alate#1997",
+    "editedAt": "2026-12-03T17:34:15Z",
+    "comment": {
+      "id": 9000000004,
+      "html_url": "https://example.invalid/issue#issuecomment-9000000004",
+      "body": "### 🚧 Work claim\n- **Claimed by:** drain-c7a2\n- **Session:** `claude --resume 00000000-0000-0000-0000-000000000000` on HOST\n- **Worktree:** `C:\\redacted` (branch `detached`)\n- **Related:** #1\n- **Device:** pixel\n- **Docs:** —\n- **Started at:** 2026-12-03T15:55:00.120Z\n- **Last touch:** 2026-12-03T16:29:51.867Z\n- **Waiting on:** human — sign in to preview account\n- **Claim:** RELEASED\n\n_Written by forge (`wip claim`). Another session picking this up: resume the\nsession above rather than starting over, and read the linked docs first. The\nclaim ends when its holder closes it — `wip release` flips **Claim:** to\nRELEASED and drops the label. Only 10080 min of total silence reads\nas abandoned; a claim **Waiting on:** a human never expires._"
+    }
+  }
+}

@@ -6,7 +6,9 @@
  *
  * Fetches the same data the /forge:device-test drain skill and the `dtq` /
  * device-test-status CLI use (skills/device-test/scripts/queue-lib.js) —
- * read-only.
+ * read-only. It also says who holds each phone, by the same rule as dtq's
+ * Devices block (claim-lib deviceHolder, forge#233), and says so when it
+ * could not find out: an unread lock is never reported as a free phone.
  *
  * Quiet when every queue was read and nothing is pending, or when `gh` is not
  * installed or authenticated (an environment fact, not worth a nag).
@@ -32,7 +34,7 @@ const TIMEOUT_MS = 12_000;
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { checkGhReady, collect } = require(path.join(
+const { checkGhReady, collect, fetchDeviceClaims } = require(path.join(
   here,
   '..',
   'skills',
@@ -40,6 +42,17 @@ const { checkGhReady, collect } = require(path.join(
   'scripts',
   'queue-lib.js'
 ));
+
+// A hook: the short gh budget (tools/work-claim/lib/claim.js → setGhBudget).
+const { setGhBudget, HOOK_GH_TIMEOUT_MS } = require(path.join(
+  here,
+  '..',
+  'tools',
+  'work-claim',
+  'lib',
+  'claim.js'
+));
+setGhBudget(HOOK_GH_TIMEOUT_MS);
 const { emit, withDeadline, runHook, disabled } = require(path.join(
   here,
   'lib',
@@ -56,7 +69,14 @@ async function readQueue() {
   if (!ready || !ready.ok) {
     return { skip: true };
   }
-  return { results: await collect() };
+
+  // Who holds each phone, by the same function as dtq's Devices block
+  // (forge#233). In flight with the queue read: one deadline covers both.
+  const [results, devices] = await Promise.all([
+    collect(),
+    fetchDeviceClaims(),
+  ]);
+  return { results, devices };
 }
 
 async function main() {
@@ -73,7 +93,7 @@ async function main() {
     return;
   }
 
-  const summary = summariseQueue(outcome.results);
+  const summary = summariseQueue(outcome.results, outcome.devices);
   if (summary) {
     await emit(summary);
   }

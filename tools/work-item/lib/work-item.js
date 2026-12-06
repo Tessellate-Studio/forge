@@ -8,7 +8,10 @@
 //   * list-before-create: a full LIST of open issues, never the search API,
 //     whose index lags by minutes and has filed duplicates (§5.3).
 
-const { AREA } = require('../../labels/lib/labels');
+const { labelKey, resolveLabels } = require('../../labels/lib/labels');
+
+// The filing rule, shared with dtq enqueue and the filing hook.
+const { areasFor, filingProblems } = require('../../labels/lib/filing');
 const { overlap } = require('../../backlog-migrate/lib/classify');
 
 // Must stay identical to the field labels in templates/issue-forms/*.yml —
@@ -69,7 +72,8 @@ function buildIssue(o) {
     throw new UsageError('--title is required');
   }
 
-  const extra = [].concat(o.label || []).map(String);
+  // Keys, whichever form was typed (RFD 005): `--label "🔴 P1"` is P1.
+  const extra = [].concat(o.label || []).map(l => labelKey(String(l)));
   const pLabels = [o.priority, ...extra.filter(l => P_LABEL.test(l))].filter(
     Boolean
   );
@@ -96,7 +100,7 @@ function buildIssue(o) {
   }
 
   const area = o.area ? String(o.area) : null;
-  const areas = (AREA[repo] || []).map(l => l.name);
+  const areas = areasFor(repo);
   if (!area && areas.length) {
     throw new UsageError(
       `--area is required for ${repo}: one of ${areas.join(', ')}`
@@ -136,6 +140,13 @@ function buildIssue(o) {
       )
     ),
   ];
+
+  // The flag checks above give the precise message; this keeps wi on the
+  // one rule every filing route meets, so the two cannot drift apart.
+  const problems = filingProblems(repo, labels);
+  if (problems.length) {
+    throw new UsageError(`missing ${problems.join('; ')}`);
+  }
   return {
     repo,
     title: String(o.title).trim(),
@@ -173,7 +184,12 @@ function wiNew(o, { gh, dryRun = false }) {
   if (dup && !o.force) {
     return { status: 'duplicate', issue, duplicate: dup };
   }
-  const made = gh.createIssue(issue.repo, issue);
+
+  // `issue.labels` holds keys; send the repo's LIVE names, because GitHub
+  // silently creates a label for a name it does not have (RFD 005).
+  const live = gh.listLabels(issue.repo);
+  const labels = resolveLabels(issue.labels, live);
+  const made = gh.createIssue(issue.repo, { ...issue, labels });
   return { status: 'created', issue, created: made };
 }
 

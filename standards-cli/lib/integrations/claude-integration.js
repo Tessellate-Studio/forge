@@ -1,6 +1,10 @@
 const fs = require('fs-extra');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
+const {
+  commentIssue,
+  repoFromRemote,
+} = require('../../../tools/github-rest/lib/rest');
 
 class ClaudeIntegration {
   constructor(config = {}) {
@@ -9,6 +13,35 @@ class ClaudeIntegration {
       reviewComments: true,
       ...config.claude,
     };
+
+    // execFileSync(cmd, args, opts): no shell, ever. Injected in tests.
+    this.run = config.run || execFileSync;
+  }
+
+  /** owner/name of the checkout's origin remote. */
+  repoSlug(cwd) {
+    const url = String(
+      this.run('git', ['-C', cwd, 'remote', 'get-url', 'origin'], {
+        encoding: 'utf8',
+      })
+    ).trim();
+    const slug = repoFromRemote(url);
+    if (!slug) {
+      throw new Error(`origin is not a GitHub repo: ${url}`);
+    }
+    return slug;
+  }
+
+  /**
+   * Comment on a PR by REST, the body as JSON on stdin (forge#218). It was
+   * `execSync(`gh pr comment N --body "${text}"`)`: GraphQL, which a cloud
+   * session refuses, and a shell string, so a suggestion holding `"` or
+   * `$(…)` ran as a command (OWASP A03).
+   */
+  postComment(prNumber, body, cwd) {
+    const gh = (args, input) =>
+      this.run('gh', args, { cwd, encoding: 'utf8', input });
+    return commentIssue(gh, this.repoSlug(cwd), prNumber, body);
   }
 
   // Setup Claude integration for GitHub repository
@@ -78,10 +111,7 @@ class ClaudeIntegration {
 Please provide feedback and approve if all standards are met.`;
 
       // Comment on the PR with review request
-      execSync(`gh pr comment ${prNumber} --body "${reviewMessage}"`, {
-        cwd,
-        encoding: 'utf8',
-      });
+      this.postComment(prNumber, reviewMessage, cwd);
 
       console.log(`✅ Claude review requested for PR #${prNumber}`);
 
@@ -171,10 +201,11 @@ Please provide feedback and approve if all standards are met.`;
 
 This code meets all Best Practices SDK standards. Ready for merge! 🚀`;
 
-        execSync(`gh pr comment ${prNumber} --body "${approvalComment}"`, {
-          cwd: repositoryPath || process.cwd(),
-          encoding: 'utf8',
-        });
+        this.postComment(
+          prNumber,
+          approvalComment,
+          repositoryPath || process.cwd()
+        );
 
         return { success: true, approved: true };
       }
@@ -221,10 +252,7 @@ This code meets all Best Practices SDK standards. Ready for merge! 🚀`;
 
       comment += `---\n*Automated review by Best Practices SDK Claude Integration*`;
 
-      execSync(`gh pr comment ${prNumber} --body "${comment}"`, {
-        cwd: repositoryPath || process.cwd(),
-        encoding: 'utf8',
-      });
+      this.postComment(prNumber, comment, repositoryPath || process.cwd());
 
       return {
         success: true,
@@ -263,14 +291,16 @@ This code meets all Best Practices SDK standards. Ready for merge! 🚀`;
   async checkIntegration() {
     try {
       // Check if GitHub CLI is available
-      execSync('gh --version', { encoding: 'utf8' });
+      this.run('gh', ['--version'], { encoding: 'utf8' });
 
-      // Check if user is authenticated
-      const authStatus = execSync('gh auth status', { encoding: 'utf8' });
+      // Can gh reach the API? Asked with a real call, not `gh auth status`:
+      // a cloud session's placeholder token fails that check while every API
+      // call works (forge#202). rate_limit needs no scope and costs no quota.
+      this.run('gh', ['api', 'rate_limit'], { encoding: 'utf8' });
 
       return {
         available: true,
-        authenticated: authStatus.includes('Logged in'),
+        authenticated: true,
         message: 'Claude integration ready',
       };
     } catch (error) {

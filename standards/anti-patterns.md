@@ -252,6 +252,12 @@ on every run since it shipped and concealing a live data outage; one asserted a
 prerendered path that returns 200 on the very deployment it was added to catch;
 and a missing secret silently disabled three checks while the run reported OK.*
 
+Replacing one tool or service with another is the same test at a larger scale:
+it must first be worth doing (a named cost or pain it removes), then the
+replacement is proven live and shadowed for 3 clean builds before the old
+one is removed ([`workflows.md`](./workflows.md) → "Replace, prove, shadow,
+then remove").
+
 ## A failed step is a finding, not a reason to stop probing
 
 When a verification has several steps, run every step still reachable after
@@ -409,8 +415,10 @@ file. (Work items are no longer a shared file: each is its own issue, so claim i
 with `wip claim` instead. See `workflows.md` → "Work items are GitHub issues".)
 
 ```bash
-gh pr list --state open --json number,headRefName,files \
-  --jq '.[] | select(any(.files[]; .path=="memory/project_regression_log.md")) | "#\(.number) \(.headRefName)"'
+for n in $(gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100' --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files?per_page=100" --jq '.[].filename' \
+    | grep -qx memory/project_regression_log.md && echo "#$n"
+done
 ```
 
 - **Commit boundaries follow the logical change, not the file type.** This is
@@ -430,17 +438,36 @@ gh pr list --state open --json number,headRefName,files \
   **regression-log row is a separate concern from the fix it describes**, so it
   belongs in its own commit — not because it is a doc, but because it is a
   different change.)*
+- **A tiny fix does not get its own PR** (owner, 2026-11-23: "you shouldn't be
+  creating a new PR for one line, it can be tracked via commit ID and that's
+  plenty too"). A tiny fix (about one line, or a few lines in one file) that you
+  find during other work goes in as a **separate commit on the PR you are
+  already working on**. Write the commit message so it explains the fix on its
+  own. The commit ID is the record: where a record is needed (the regression-log
+  row, the issue, the PR body), cite the commit ID.
+  - **A separate PR only when** the fix must land on its own and sooner than the
+    current PR (say why in that PR's body), or there is no current PR.
+  - **`master` itself is broken and blocks your PR?** Fix it as a commit on your
+    PR. When your PR merges, it is the fix for everyone. Do not open a second PR
+    and chain your PR behind it.
+  *Precedent: alate 2026-11-22. `master` failed `backend/api/regressionLogKeys.test.ts`
+  on a duplicate regression-log row. A session opened alate#2020 for the one
+  deleted line while alate#2019 was blocked on it, and the same fix then also
+  went into alate#2019 (commit `b2920b5`). Two PRs, two CI runs and a chain to
+  manage, for one line.*
 - **If your change makes a doc claim stale, fix it in the same PR** — never leave it
   to another session that "agreed to take it". Two sessions each deferring is how a
   wrong line survives both their merges.
 - **Treat a contended anchor as a shared resource.** Append-only lists where everyone
   inserts at the same point, and any hand-assigned sequential id, are claimed by
   whoever merges first — verify your claim is still free at *merge* time, not author
-  time. Better: key such rows by date (`2026-07-26a`), so two sessions on different
-  days cannot collide at all.
+  time. Better: key such rows so no branch has to count: the date plus three random
+  characters (`2026-12-01-k7q`). A date plus "the next free letter" (`2026-07-26a`)
+  is still a counter: it only separates different days, and same-day letters
+  collided five times in November 2026 (alate ADR 021).
 - **Scan for duplicate work, not just conflicting edits.** Before starting, read the
   open PR titles and branch names for your *intent*, not only the paths you expect to
-  touch — `gh pr list --state open --json number,title,headRefName`. Two sessions
+  touch — `gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100' --jq '.[] | "#\(.number) \(.head.ref) \(.title)"'`. Two sessions
   independently making the same change is worse than a conflict: a conflict merges,
   a duplicate throws a whole branch away, and neither session can see it until both
   already have work in flight. When dispatching parallel sessions yourself, name one
@@ -472,25 +499,30 @@ stale within hours; and every open PR in the repo at that moment touched at leas
 shared planning doc.* Content sibling of the checkout-isolation rule above — that one
 is don't-corrupt-the-op, this one is don't-collide-at-merge.
 
-## Draft first; merge on green once the owner says ready — and keep drafts fresh
+## Merge on green by default; hold only on purpose — and keep held drafts fresh
 
-Open PRs as **draft**. The owner decides when a draft is ready to test and
-take a real look (owner decision 2026-09-11, confirmed 2026-09-18, reversing
-the earlier "open ready, merge without asking" rule). Once it is marked ready
-or the owner says merge, **merge as soon as CI is green**, without asking again.
-**The anti-pattern that remains is letting a draft rot.** While a draft
-waits, `master` moves under it and it collects conflicts. So a draft you
-pick back up gets `master` merged in and CI re-run before it is handed back.
-Never report a draft that is red or behind as ready to look at.
-**Hold even after "ready"** when the change is outward-facing or
-hard-to-reverse (a public API, a destructive migration, a published page)
-and the owner hasn't named that specific PR, or when the owner asked to hold it.
-*History: the 2026-08-19 rule was the opposite, and was set because a green
-size-finder PR sat as a draft across several hourly check-ins. The owner has
-since chosen the look over the speed. The fix for staleness is keeping drafts
-current, not merging them unseen.* Sibling of
-the concurrent-session rule (that's don't-corrupt-the-op; this is
-don't-let-it-rot).
+A finished PR is marked ready and merged as soon as CI is green, by the agent,
+without asking; a red one is fixed by the agent and merged when green (owner
+decision 2026-12-05, reversing the 2026-09-11 "draft until the owner says
+ready" rule, which made every build wait on a human key press). Full rule:
+[`workflows.md` → "Finished PRs go ready and merge on green"](./workflows.md).
+**The anti-patterns now are the opposite ones:** ending a turn on "draft, CI
+green, over to you", or asking "should I merge?". Both stall the work on the
+owner for nothing.
+**Hold, as a draft with the reason stated,** when the change is
+outward-facing or hard-to-reverse (a public API, a destructive migration, a
+published page) and the owner hasn't named that specific PR, when the owner
+asked to hold it, when it is a `decision` or `manual run list` PR, or when
+the repo's own CLAUDE.md names a hold. **A held draft must not rot:** while it
+waits, `master` moves under it, so a held draft you pick back up gets
+`master` merged in and CI re-run. Never report a held draft that is red or
+behind.
+*History: 2026-08-19 "open ready, merge without being told" (a green PR sat as
+a draft across several check-ins) → 2026-09-11 "draft first, owner promotes"
+(the owner wanted a look before anything landed) → 2026-12-05 back to merge on
+green, with the fix loop and the explicit hold list that the first version
+lacked.* Sibling of the concurrent-session rule (that's
+don't-corrupt-the-op; this is don't-stall-the-op).
 
 ---
 

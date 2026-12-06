@@ -156,6 +156,21 @@ where the collision actually happens — by the time an agent has read the code 
 has already decided to work the item. Quiet when nothing is claimed. Rules and
 lifecycle: `standards/workflows.md` → "Work claims".
 
+`hooks/subagent-briefing.mjs` (`SubagentStart`) tells every subagent to read
+the repo's `CLAUDE.md`, the skill for its work and the standards sections its
+task touches. Rule: `standards/workflows.md` →
+"Subagents start from forge". Off: `FORGE_SUBAGENT_BRIEFING_DISABLE=1`.
+
+`hooks/issue-filing.mjs` (`PreToolUse` on Bash/PowerShell) refuses a raw
+`gh issue create` in a Tessellate-Studio repo that lacks a P label, or an area
+label where the repo has areas, and names the `wi new` command instead. Rule:
+`standards/workflows.md` → "Filing an issue". Off: `FORGE_ISSUE_FILING_DISABLE=1`.
+
+`hooks/build-handoff.mjs` (`PostToolUse` on `ExitPlanMode`/`Skill`, and
+`UserPromptSubmit`) tells a session entering planning or research to continue in
+`/forge:build-feature` once it is done. Rule: `standards/workflows.md` →
+"Plans and research lead into build-feature". Off: `FORGE_BUILD_HANDOFF_DISABLE=1`.
+
 **Turning it off:**
 
 ```bash

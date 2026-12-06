@@ -14,6 +14,19 @@
 // The claim format and its lifecycle live in standards/workflows.md →
 // "Work claims"; the parser is tools/work-claim/lib/claim.js.
 
+// First: make sure commander and chalk can be loaded. A bare clone has no
+// node_modules, and this CLI is what takes the work claim, so it installs its
+// own deps rather than failing with MODULE_NOT_FOUND (forge#199).
+{
+  const result = require('./lib/ensure-deps').ensureDeps({
+    root: require('path').join(__dirname, '..', '..'),
+  });
+  if (!result.ok) {
+    console.error(result.message);
+    process.exit(1);
+  }
+}
+
 const { Command } = require('commander');
 const chalk = require('chalk');
 const { execFile } = require('child_process');
@@ -40,10 +53,17 @@ const {
   collect,
   leakedItems,
   failedRepos,
+  incompleteMessage,
   mapWithLimit,
   claimDetails,
 } = require('./lib/claim');
+const {
+  deviceChange,
+  takeoverNames,
+  labelFailure,
+} = require('./lib/device-claim');
 const { stripCode, NOT_WAITING, clip, humanIdle } = require('./lib/protocol');
+const { createLabel } = require('../github-rest/lib/rest');
 
 /**
  * "Is this claim mine?" compares session ids, or a named `--holder` (see
@@ -197,7 +217,7 @@ async function relatedRefs(repo, number) {
 }
 
 /** Create the label if the repo has never had one. Idempotent — an existing
- *  label makes `gh label create` fail, which is not an error here. */
+ *  label makes the create fail (HTTP 422), which is not an error here. */
 function addLabel(repo, number) {
   return gh([
     'api',
@@ -219,17 +239,12 @@ async function tryLabel(repo, number) {
 
 async function ensureLabel(repo) {
   try {
-    await gh([
-      'label',
-      'create',
-      CLAIM_LABEL,
-      '--repo',
-      repo,
-      '--color',
-      CLAIM_LABEL_COLOR,
-      '--description',
-      CLAIM_LABEL_DESC,
-    ]);
+    // REST, not `gh label create` (GraphQL, refused in a cloud session: forge#218).
+    await createLabel(args => gh(args), repo, {
+      name: CLAIM_LABEL,
+      color: CLAIM_LABEL_COLOR,
+      description: CLAIM_LABEL_DESC,
+    });
   } catch {
     /* already exists — the only outcome we care about is that it is there */
   }
@@ -251,11 +266,27 @@ function renderRepo(result) {
     i => !i.claim && i.claims.some(c => c.held)
   );
 
-  if (claimed.length === 0 && abandoned.length === 0) {
+  // Labelled `claimed`, comments unreadable: somebody may hold it. Shown as
+  // unknown, never dropped — dropping it is the device lock failing open
+  // one level down (forge#215).
+  const unknown = result.items.filter(i => i.error);
+
+  if (claimed.length === 0 && abandoned.length === 0 && unknown.length === 0) {
     return lines; // nothing in flight here — say nothing, same as dtq
   }
 
   lines.push(`${header}  ${chalk.gray(`${claimed.length} in flight`)}`);
+
+  unknown.forEach(item => {
+    lines.push(
+      `  ${chalk.red('???')} ${chalk.bold(`#${item.number}`)} ${clip(
+        item.title,
+        46
+      )}  ${chalk.red('claim UNREADABLE, may be held')}`
+    );
+    lines.push(`      ${chalk.gray(clip(item.error, 70))}`);
+    lines.push(`      ${chalk.gray(item.url)}`);
+  });
 
   claimed.forEach(item => {
     const c = item.claim;
@@ -301,6 +332,15 @@ async function board(opts) {
   const out = [];
   results.forEach(r => out.push(...renderRepo(r)));
 
+  // Fail closed (forge#215). A board that could not read a repo used to
+  // print its errors and its normal footer and exit 0, and a session that
+  // grepped it for "pixel" read the silence as a free phone. Now it says so
+  // at the top and the bottom, and exits 1 so a script cannot miss it.
+  const incomplete = incompleteMessage(results);
+  if (incomplete) {
+    process.exitCode = 1;
+  }
+
   if (out.length === 0) {
     console.log(
       chalk.gray('Nothing claimed — no session is on a tracked item.')
@@ -309,6 +349,10 @@ async function board(opts) {
   }
 
   console.log('');
+  if (incomplete) {
+    console.log(chalk.red.bold(incomplete));
+    console.log('');
+  }
   console.log(chalk.bold('🚧 Work in flight'));
   console.log('');
   console.log(out.join('\n'));
@@ -333,6 +377,9 @@ async function board(opts) {
           'run `wip sweep` to clear them.'
       )
     );
+  }
+  if (incomplete) {
+    console.error(chalk.red.bold(incomplete));
   }
   console.log('');
 }
@@ -478,6 +525,9 @@ async function sweep(opts) {
   failed.forEach(f => {
     console.error(chalk.red(`${f.key}: could not check — ${f.error}`));
   });
+  if (failed.length) {
+    process.exitCode = 1; // a partial sweep is not a clean one (forge#215)
+  }
 
   if (leaked.length === 0) {
     console.log(
@@ -532,6 +582,78 @@ async function sweep(opts) {
 
 // --------------------------------------------------------------- writes ----
 
+/**
+ * The device lock, checked BEFORE a device claim is posted (forge#215).
+ *
+ * Asks dtq's own question — queue-lib readDeviceClaims + claim-lib
+ * deviceClaimVerdict — so `wip` and the dtq board can never disagree about
+ * who has the phone. Fails closed: a queue it cannot read is a refusal, and
+ * `--force` does not override that, because there is nothing to take over
+ * from, only something unknown. `--force` does take over a holder it can
+ * see, out loud.
+ */
+async function refuseBusyDevice(deviceName, me, force) {
+  // Lazy: only a device claim pays for loading the queue lib.
+  const {
+    readDeviceClaims,
+    deviceClaimVerdict,
+  } = require('../../skills/device-test/scripts/queue-lib');
+  const verdict = deviceClaimVerdict(await readDeviceClaims(), deviceName, c =>
+    isMine(c, me)
+  );
+  if (verdict.ok) {
+    return null;
+  }
+  const name = verdict.device.label;
+
+  if (verdict.reason === 'unreadable') {
+    console.error(
+      chalk.red(
+        `Refusing the ${name} claim: the device-test queue could not be read, ` +
+          'so another session may be on the phone right now.'
+      )
+    );
+    verdict.errors.forEach(e => console.error(chalk.gray(`  ${e}`)));
+    console.error(chalk.gray('Re-run in a minute. Do not drive the device.'));
+    process.exit(1);
+  }
+
+  const h = verdict.holder;
+  const idle = h.idleMinutes === null ? '?' : `${Math.round(h.idleMinutes)}m`;
+  if (force) {
+    // Every holder, not just the earliest: written into the claim as
+    // `Took over:`, which retires each one's claims on every test on the
+    // phone (claim-lib supersedes). Naming one left the next leftover
+    // holding the phone over this claim (PR #235 review).
+    console.error(
+      chalk.yellow(
+        `Taking the ${name} from ${verdict.holders.join(', ')} (${
+          h.testId
+        }, last touch ${idle} ago) — tell them.`
+      )
+    );
+    return verdict.holders;
+  }
+  console.error(
+    chalk.yellow(
+      `The ${name} is busy: ${h.testId} is claimed by ${h.heldBy} ` +
+        `(last touch ${idle} ago${
+          h.waitingOnHuman ? `, waiting on ${h.waitingOn}` : ''
+        }).`
+    )
+  );
+  if (h.sessionId) {
+    console.error(chalk.gray(`Holder:    claude --resume ${h.sessionId}`));
+  }
+  console.error(
+    chalk.gray(
+      'Queue behind it: enqueue your test as a device-test issue and let the drain run it. ' +
+        'Take the phone anyway with --force.'
+    )
+  );
+  process.exit(2);
+}
+
 async function claim(target, opts) {
   const { repo, number } = parseTarget(target);
   const existing = await findClaimComments(repo, number);
@@ -572,11 +694,37 @@ async function claim(target, opts) {
   }
 
   // Already ours — refresh the heartbeat instead of stacking a second claim.
+  // touch() runs the busy check itself whenever --device would add or move a
+  // phone lock; my own claims are never rivals, so nothing else here could
+  // refuse me.
   const mine = existing.find(e => e.claim.held && isMine(e.claim, me));
   if (mine) {
     await touch(target, opts);
     return;
   }
+
+  // Gate every claim the board will count as holding a phone, with the
+  // board's own rule (claim-lib claimedDevice): a `drain-…` claim with no
+  // --device on a phone app's test holds the Pixel, so it is checked like
+  // one (forge#233).
+  const {
+    claimedDevice,
+  } = require('../../skills/device-test/scripts/claim-lib');
+  const lockDevice = claimedDevice({
+    device: opts.device,
+    heldBy: me.heldBy,
+    testId: `${repo.split('/').pop()}#${number}`,
+  });
+  const phoneHolders = lockDevice
+    ? await refuseBusyDevice(lockDevice.key, me, opts.force)
+    : null;
+
+  // Every --force names everyone it took from, the phone's holders and this
+  // test's: `Took over:` is what retires the old claims (claim-lib
+  // supersedes).
+  const liveRival = live && !isMine(live, me) ? live : null;
+  const taken = takeoverNames(phoneHolders, liveRival, opts.force);
+  const tookOver = taken.length ? taken.join(', ') : null;
 
   const body = claimBody({
     ...me,
@@ -584,6 +732,7 @@ async function claim(target, opts) {
     docs: opts.doc || [],
     related: opts.related || (await relatedRefs(repo, number)),
     device: opts.device || null,
+    tookOver,
     waitingOn: opts.waitingOn,
   });
 
@@ -610,7 +759,7 @@ async function claim(target, opts) {
   if (!labelled) {
     await ensureLabel(repo);
     const retried = await tryLabel(repo, number);
-    if (!retried && opts.device) {
+    if (!retried && labelFailure(lockDevice) === 'fatal') {
       // For a device claim the label is not cosmetic: dtq finds device
       // claims by it, so an unlabelled one leaves the phone reading free
       // while this session drives it.
@@ -634,10 +783,8 @@ async function claim(target, opts) {
   }
 
   console.log(chalk.green(`🚧 Claimed ${repo}#${number} as ${me.heldBy}.`));
-  if (live && opts.force) {
-    console.log(
-      chalk.yellow(`Took over a claim held by ${live.heldBy} — tell them.`)
-    );
+  if (tookOver) {
+    console.log(chalk.yellow(`Took over from ${tookOver} — tell them.`));
   }
 }
 
@@ -661,6 +808,17 @@ async function touch(target, opts) {
       )
     );
     process.exit(2);
+  }
+
+  // Adding or moving a Device line is a new phone lock: same busy check as a
+  // fresh claim. Without it, `wip claim --device` on a test I already held
+  // took the phone from a live drain (PR #235 review).
+  const newLock = deviceChange(
+    { ...mine[0].claim, testId: `${repo.split('/').pop()}#${number}` },
+    opts.device
+  );
+  if (newLock) {
+    await refuseBusyDevice(newLock.key, me, false);
   }
 
   const at = new Date().toISOString();
@@ -716,6 +874,7 @@ async function release(target, opts) {
     // live 🚧 should be worth scrolling past. Same call the device-test drain
     // uses to minimize a done item.
     try {
+      // porcelain-ok: REST has no minimize; this fails harmlessly in a cloud session, where GraphQL is refused (forge#220).
       await gh([
         'api',
         'graphql',

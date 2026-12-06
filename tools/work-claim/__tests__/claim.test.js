@@ -821,3 +821,241 @@ describe('device claims (ADR-004)', () => {
     expect(parseClaim({ id: 1, body: out }).device).toBe('pixel');
   });
 });
+
+describe('checkGhReady', () => {
+  const { checkGhReady } = require('../lib/claim');
+
+  // forge#202: under the cloud proxy `gh auth status` exits 1 while API calls
+  // work, so the probe must be an API call.
+  it('is ready when an API call succeeds, and asks via `gh api`, not `auth status`', async () => {
+    const run = jest.fn().mockResolvedValue({ stdout: '{}' });
+    await expect(checkGhReady(run)).resolves.toEqual({ ok: true });
+    expect(run.mock.calls[0][0]).toBe('gh');
+    expect(run.mock.calls[0][1]).toEqual(['api', 'rate_limit']);
+  });
+
+  it('says gh is missing on ENOENT', async () => {
+    const run = jest
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })
+      );
+    const r = await checkGhReady(run);
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/not found/);
+  });
+
+  it('is not ready when the API call fails', async () => {
+    const run = jest.fn().mockRejectedValue(new Error('HTTP 401'));
+    const r = await checkGhReady(run);
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/cannot reach the GitHub API/);
+  });
+});
+
+describe('gh: a timeout says it is a timeout', () => {
+  const { gh } = require('../lib/claim');
+  const killed = () =>
+    Promise.reject(
+      Object.assign(new Error('Command failed: gh api x'), {
+        killed: true,
+        signal: 'SIGTERM',
+      })
+    );
+
+  it('names the timeout and the call when gh is killed for running too long', async () => {
+    await expect(gh(['api', 'x'], { run: killed })).rejects.toMatchObject({
+      code: 'GH_TIMEOUT',
+      message: expect.stringMatching(/^gh timed out after 45 s .*: gh api x$/),
+    });
+  });
+
+  it('says a readiness check that ran out of time timed out, not "not logged in"', async () => {
+    const { checkGhReady } = require('../lib/claim');
+    const r = await checkGhReady(killed);
+    expect(r).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/timed out/),
+    });
+  });
+
+  it('passes a caller-chosen limit through to the child', async () => {
+    const run = jest.fn().mockResolvedValue({ stdout: 'ok' });
+    await expect(gh(['api', 'x'], { run, timeoutMs: 45_000 })).resolves.toBe(
+      'ok'
+    );
+    expect(run).toHaveBeenCalledWith(
+      'gh',
+      ['api', 'x'],
+      expect.objectContaining({ timeout: 45_000 })
+    );
+  });
+
+  it('gives a CLI the long budget by default, and a hook the short one once it says so', async () => {
+    const {
+      setGhBudget,
+      HOOK_GH_TIMEOUT_MS,
+      CLI_GH_TIMEOUT_MS,
+    } = require('../lib/claim');
+    const run = jest.fn().mockResolvedValue({ stdout: '' });
+    await gh(['api', 'x'], { run });
+    expect(run.mock.calls[0][2].timeout).toBe(CLI_GH_TIMEOUT_MS);
+    setGhBudget(HOOK_GH_TIMEOUT_MS);
+    try {
+      await gh(['api', 'x'], { run });
+      expect(run.mock.calls[1][2].timeout).toBe(HOOK_GH_TIMEOUT_MS);
+    } finally {
+      setGhBudget(CLI_GH_TIMEOUT_MS);
+    }
+  });
+
+  it('passes other failures through unchanged', async () => {
+    const boom = Object.assign(new Error('HTTP 404'), { code: 1 });
+    await expect(
+      gh(['api', 'x'], { run: () => Promise.reject(boom) })
+    ).rejects.toBe(boom);
+  });
+});
+
+describe('gh: a transient failure on a read is retried (forge#215)', () => {
+  const { gh, isRead, isTransient } = require('../lib/claim');
+  const blip = () =>
+    Object.assign(new Error('Command failed: gh api x'), {
+      code: 1,
+      stderr: 'HTTP 502: Bad Gateway (https://api.github.com/...)',
+    });
+
+  it('retries a 502 on a GET and returns the answer', async () => {
+    const run = jest
+      .fn()
+      .mockRejectedValueOnce(blip())
+      .mockResolvedValueOnce({ stdout: '[]' });
+    await expect(gh(['api', 'x'], { run, delayMs: 0 })).resolves.toBe('[]');
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after the retries and says how many tries it took', async () => {
+    const run = jest.fn().mockImplementation(() => Promise.reject(blip()));
+    await expect(gh(['api', 'x'], { run, delayMs: 0 })).rejects.toThrow(
+      /after 3 tries/
+    );
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('never retries a write: a POST GitHub applied would post twice', async () => {
+    const run = jest.fn().mockImplementation(() => Promise.reject(blip()));
+    await expect(
+      gh(['api', 'repos/o/r/issues/1/comments', '-f', 'body=x'], {
+        run,
+        delayMs: 0,
+      })
+    ).rejects.toThrow();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('never retries a 404 or a timeout', async () => {
+    const notFound = Object.assign(new Error('HTTP 404: Not Found'), {
+      code: 1,
+    });
+    const run = jest.fn().mockRejectedValue(notFound);
+    await expect(gh(['api', 'x'], { run, delayMs: 0 })).rejects.toBe(notFound);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(isTransient({ killed: true, message: 'HTTP 502' })).toBe(false);
+  });
+
+  it('a hook budget gets no retries', async () => {
+    const {
+      setGhBudget,
+      HOOK_GH_TIMEOUT_MS,
+      CLI_GH_TIMEOUT_MS,
+    } = require('../lib/claim');
+    setGhBudget(HOOK_GH_TIMEOUT_MS);
+    try {
+      const run = jest.fn().mockImplementation(() => Promise.reject(blip()));
+      await expect(gh(['api', 'x'], { run, delayMs: 0 })).rejects.toThrow();
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      setGhBudget(CLI_GH_TIMEOUT_MS);
+    }
+  });
+
+  it('tells reads from writes', () => {
+    expect(
+      isRead([
+        'api',
+        'repos/o/r/issues?labels=claimed&state=open',
+        '--paginate',
+      ])
+    ).toBe(true);
+    expect(isRead(['api', '--method', 'DELETE', 'x'])).toBe(false);
+    expect(isRead(['api', 'x', '-f', 'a=b'])).toBe(false);
+    expect(isRead(['label', 'create', 'claimed'])).toBe(false);
+  });
+
+  it('passes a URL with ? and & to gh as one untouched argv entry, no shell', async () => {
+    const run = jest.fn().mockResolvedValue({ stdout: '[]' });
+    const url = 'repos/o/r/issues?labels=claimed&state=open&per_page=100';
+    await gh(['api', url, '--paginate'], { run });
+    const [file, args, options] = run.mock.calls[0];
+    expect(file).toBe('gh');
+    expect(args).toEqual(['api', url, '--paginate']);
+    expect(options.shell).toBeUndefined();
+  });
+
+  it('the readiness probe retries a blip instead of refusing the board', async () => {
+    const { checkGhReady } = require('../lib/claim');
+    const run = jest
+      .fn()
+      .mockRejectedValueOnce(blip())
+      .mockResolvedValueOnce({ stdout: '{}' });
+    await expect(checkGhReady(run, { delayMs: 0 })).resolves.toEqual({
+      ok: true,
+    });
+  });
+});
+
+describe('the board says when it is incomplete (forge#215)', () => {
+  const { unreadable, incompleteMessage } = require('../lib/claim');
+
+  it('is null for a board that read everything', () => {
+    expect(
+      incompleteMessage([
+        { key: 'alate', repo: 'o/alate', items: [{ number: 1 }] },
+      ])
+    ).toBeNull();
+  });
+
+  it('names every repo it could not read and says unknown is not free', () => {
+    const msg = incompleteMessage([
+      {
+        key: 'alate',
+        repo: 'o/alate',
+        error: 'Command failed: gh api …',
+        items: [],
+      },
+      { key: 'forge', repo: 'o/forge', items: [] },
+    ]);
+    expect(msg).toMatch(/BOARD INCOMPLETE/);
+    expect(msg).toMatch(/alate/);
+    expect(msg).not.toMatch(/forge/);
+    expect(msg).toMatch(/UNKNOWN, not free/);
+  });
+
+  it('counts a claimed item whose comments failed — it used to vanish', () => {
+    const error = 'Command failed: gh api …/comments';
+    const results = [
+      {
+        key: 'alate',
+        repo: 'o/alate',
+        items: [
+          { number: 2029, url: 'u', error },
+          { number: 7, url: 'v' },
+        ],
+      },
+    ];
+    expect(unreadable(results).items).toEqual([
+      { key: 'alate', repo: 'o/alate', number: 2029, url: 'u', error },
+    ]);
+    expect(incompleteMessage(results)).toMatch(/alate#2029/);
+  });
+});

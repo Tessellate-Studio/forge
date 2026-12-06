@@ -37,6 +37,13 @@ happen; a contained fix is labelled "contained, not the root fix", with the
 root fix named beside it (`forge/standards/workflows.md` → "Root-cause fixes,
 not band-aids").
 
+**Replace, prove, shadow, then remove.** Replacing or changing a tool, service
+or setup: first name the concrete cost or pain it removes (tidiness is not a
+reason; if the old one works and costs nothing, don't propose it), then prove the new one live on a real build first (evidence, not config),
+run both side by side, and delete the old one only after 3 consecutive clean
+builds; any failure resets the count (`forge/standards/workflows.md` →
+"Replace, prove, shadow, then remove").
+
 ## The two always-on rules
 
 - **Speak from authority, not assumption.** Every claim cites a verified source
@@ -53,8 +60,8 @@ All in `forge/standards/workflows.md` unless noted:
 
 - **Branch placement** — task doesn't fit the current branch → cut
   `fix|feat|docs|chore/<slug>` off the default branch automatically; don't ask.
-- **Draft first** — PRs open as DRAFT; the owner marks ready, then merge when CI passes
-  (carve-outs in `anti-patterns.md`).
+- **Merge on green** — the agent marks a finished PR ready, merges it when CI passes and fixes red itself
+  (held drafts only for the carve-outs in `anti-patterns.md`).
 - **Orphan-branch fixes** — port to a fresh branch off default automatically.
 - **Concurrent sessions** — worktree-isolate every task; SHA-explicit git;
   verify `HEAD` before every commit/push (`anti-patterns.md`).
@@ -63,8 +70,10 @@ All in `forge/standards/workflows.md` unless noted:
   PR titles for your intent (a duplicate wastes a whole branch). Commit boundaries
   follow the logical change as usual — a doc edit that is part of the change goes in
   its commit; a separate concern (regression-log row, runbook status) gets its own,
-  same PR is fine. Date-key new log rows, never a sequential number
-  (`anti-patterns.md`).
+  same PR is fine. A tiny fix (about one line) found during other work, or a
+  broken `master` that blocks your PR, is a separate commit on your current PR,
+  not a new PR; its commit ID is the record. Date-key new log rows, never a
+  sequential number (`anti-patterns.md`).
 - **Bug-fix pre-flight** — read `memory/project_regression_log.md` BEFORE any
   code; log new fixes there after.
 - **TDD** — failing test first, suite green before commit.
@@ -100,7 +109,11 @@ All in `forge/standards/workflows.md` unless noted:
   process, so it never needs restating here.
 - `/forge:plan` — three-tiered planning framework: ADR (tactical), Shape Up
   Pitch (feature scope), RFD (architecture). Auto-triggers in build-feature
-  Step 0; also available standalone for decision-making.
+  Step 0; also available standalone for decision-making. Once a plan or
+  research is done for a feature or fix, the session continues in
+  `/forge:build-feature` with the doc or findings as its planning input
+  (forge `standards/workflows.md` → "Plans and research lead into
+  build-feature").
 - `/forge:roadmap-pulse` — weekly planning-doc honesty pass + RICE-scored priorities.
 - `/forge:new-app` — scaffold a new platform-wired app.
 
@@ -124,7 +137,7 @@ optional and discovered from the repo when absent.
 
 ## Planning docs
 
-- **Work items** — GitHub issues, P0–P3 (`gh issue list -l P1`); check them
+- **Work items** — GitHub issues, P0–P3 (`gh api -X GET --paginate repos/{owner}/{repo}/issues -f state=open -f per_page=100 -f labels="$(forge-label P1 2>/dev/null || echo P1)" --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'`: labels may carry an emoji, so type the key through `forge-label`, RFD 005); check them
   before proposing "should we build X?". Owner yes/no → draft `decision` PRs.
 - `USER_PATHS.md` — happy + edge + uncovered user flows.
 - Open PRs labelled `manual run list` — every step only a human can do, with exact steps.

@@ -37,6 +37,18 @@ const {
   'claim.js'
 ));
 
+// RFD 005: match labels by KEY, so `👀 needs-human` and `needs-human` are one.
+const { labelKey, resolveLabels } = require(path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'tools',
+  'labels',
+  'lib',
+  'labels.js'
+));
+
 // maskCode rides along on this same require: it is a markdown utility, not a
 // claim concept, and the claim files are already its only other caller.
 const { minutesSince, maskCode } = require(path.join(
@@ -193,18 +205,24 @@ function itemHeadingCount(body) {
  *
  * `state=all` because a closed test is still the record of a pass.
  */
-async function fetchLabelledIssues(repoDef) {
-  const out = await gh([
+async function listLabelledIssues(repo, state = 'all', run = gh) {
+  const out = await run([
     'api',
-    `repos/${repoDef.repo}/issues?labels=${LABELS.ITEM}&state=all&per_page=100`,
+    `repos/${repo}/issues?labels=${LABELS.ITEM}&state=${state}&per_page=100`,
     '--paginate',
   ]);
 
   // /issues returns pull requests too; they carry a `pull_request` key. A PR
   // that happened to wear the label would otherwise render as a test.
-  return parseGh(out, `${repoDef.repo} device-test issues`)
-    .filter(i => !i.pull_request)
-    .map(i => itemFromIssue(i, repoDef.key));
+  return parseGh(out, `${repo} device-test issues`).filter(
+    i => !i.pull_request
+  );
+}
+
+async function fetchLabelledIssues(repoDef) {
+  return (await listLabelledIssues(repoDef.repo)).map(i =>
+    itemFromIssue(i, repoDef.key)
+  );
 }
 
 async function fetchRepoQueue(repoDef) {
@@ -225,13 +243,24 @@ async function fetchRepoQueue(repoDef) {
  * the drain's last act on it. Any repo that fails turns every device
  * UNREADABLE (resolveDevices), because the missing claim may be there.
  */
-async function fetchDeviceClaims() {
+async function fetchDeviceClaims(run = gh) {
+  const { claims, errors } = await readDeviceClaims(run);
+  return resolveDevices(claims, errors);
+}
+
+/**
+ * The raw read behind fetchDeviceClaims: every parsed claim on every open,
+ * claimed device-test issue, plus one error per repo that failed. Split out
+ * so `wip claim --device` asks the SAME question dtq answers, not a copy of
+ * it (forge#215). `run` is for tests.
+ */
+async function readDeviceClaims(run = gh) {
   const errors = [];
   const claims = [];
   await Promise.all(
     REPOS.map(async repoDef => {
       try {
-        const out = await gh([
+        const out = await run([
           'api',
           `repos/${repoDef.repo}/issues?labels=${LABELS.ITEM},${CLAIM_LABEL}&state=open&per_page=100`,
           '--paginate',
@@ -241,7 +270,7 @@ async function fetchDeviceClaims() {
         );
         await Promise.all(
           issues.map(async i => {
-            const raw = await gh([
+            const raw = await run([
               'api',
               `repos/${repoDef.repo}/issues/${i.number}/comments?per_page=100`,
               '--paginate',
@@ -263,7 +292,7 @@ async function fetchDeviceClaims() {
       }
     })
   );
-  return resolveDevices(claims, errors);
+  return { claims, errors };
 }
 
 /**
@@ -282,7 +311,9 @@ async function fetchDeviceClaims() {
  */
 function itemFromIssue(issue, repoKey) {
   const body = issue.body || '';
-  const names = (issue.labels || []).map(l => (l.name || l).toLowerCase());
+  const names = (issue.labels || []).map(l =>
+    labelKey(l.name || l).toLowerCase()
+  );
   const has = name => names.includes(name);
   const open = issue.state !== 'closed';
 
@@ -332,6 +363,12 @@ function itemFromIssue(issue, repoKey) {
     pr: prMatch ? prMatch[1] : null,
     delivery: field('Delivery'),
     needsRuntime: field('Needs runtime'),
+
+    // When the test can run ("after ship": only once the change reaches the
+    // phone) and the flag the change sits behind. The merge gate reads both
+    // (verification.js); the enqueuer states them, so they stay on the test.
+    runs: field('Runs'),
+    behindFlag: field('Behind flag'),
     needsHuman: has(LABELS.NEEDS_HUMAN),
 
     // Unticked `CODE:` steps: work a worktree check can do before (or instead
@@ -344,7 +381,7 @@ function itemFromIssue(issue, repoKey) {
     // who is on a test without opening it.
     priority:
       (issue.labels || [])
-        .map(l => String(l.name || l))
+        .map(l => labelKey(String(l.name || l)))
         .find(n => PRIORITY.test(n)) || null,
     claimed: has(CLAIM_LABEL),
 
@@ -395,8 +432,48 @@ function daysSince(iso) {
   return minutes === null ? null : Math.floor(minutes / (60 * 24));
 }
 
+/** A needs-build item older than this must be resolved (forge#196). */
+const STALE_BUILD_DAYS = 14;
+
+/** True for a needs-build item past the limit; false for anything unreadable. */
+function isStaleBuild(item, now = Date.now()) {
+  if (!item || item.state !== STATUS.NEEDS_BUILD) {
+    return false;
+  }
+  const created = Date.parse(item.createdAt);
+  if (Number.isNaN(created)) {
+    return false;
+  }
+  return (now - created) / 86400000 > STALE_BUILD_DAYS;
+}
+
+/** An open agent-runnable test older than this is an agent failure (forge#211). */
+const STALE_AGENT_DAYS = 7;
+
+/**
+ * True for an open test an agent could run (not needs-human, needs-build,
+ * parked or failed) that has sat past the limit; false for anything
+ * unreadable. A `failed` test is tracked by its bug, not by this clock.
+ */
+function isStaleAgentItem(item, now = Date.now()) {
+  if (!item || item.state !== STATUS.OPEN || item.needsHuman) {
+    return false;
+  }
+  const created = Date.parse(item.createdAt);
+  if (Number.isNaN(created)) {
+    return false;
+  }
+  return (now - created) / 86400000 > STALE_AGENT_DAYS;
+}
+
 module.exports = {
+  labelKey,
+  resolveLabels,
   REPOS,
+  STALE_BUILD_DAYS,
+  isStaleBuild,
+  STALE_AGENT_DAYS,
+  isStaleAgentItem,
   STATUS,
   LABELS,
   PRIORITY,
@@ -416,7 +493,9 @@ module.exports = {
   parseGh,
   fetchRepoQueue,
   fetchLabelledIssues,
+  listLabelledIssues,
   fetchDeviceClaims,
+  readDeviceClaims,
   collect,
   daysSince,
 };

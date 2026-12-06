@@ -107,6 +107,13 @@ exit it by verifying yourself.
    Tactical → skip or quick ADR. Feature-scope → Shape Up Pitch with research.
    Architecture → RFD with full research. Planning doc must exist before Step 1
    (acceptance criteria). Trivial changes: one-line skip note.
+   **Arrived from a plan or research?** (`/forge:plan` handed off, a plan-mode
+   plan was accepted, or research just finished in this session.) That output
+   IS the planning input: read the decision doc or accepted plan, size it, and
+   go on. Don't re-plan or re-research what it settled. A Pitch/RFD-tier plan
+   that exists only in the chat gets written to `memory/decisions/` from that
+   plan before Step 1, not drafted again from scratch
+   ([`workflows.md` → "Plans and research lead into build-feature"](${CLAUDE_PLUGIN_ROOT}/standards/workflows.md)).
 9. **Greenfield or multi-phase build? Render on a device BEFORE stacking
    phases.** As soon as the scaffold + theme produce a first screen, put pixels
    on a real device/emulator — don't build N more phases on top of an unseen
@@ -127,6 +134,12 @@ complaint, list every entry point and every state that changes the outcome,
 and write one criterion per cell. The criteria below come from that matrix,
 not from the one screenshot. A fix covering only the reported state is the
 most common way a "fixed" complaint comes back.
+
+**Building a test bed or a model on a domain word? Define the word first.** ("persona",
+"fully on numbers", "a wardrobe", "in range".) Write one line saying what it means plus two
+example entries, and get the owner's yes BEFORE generating anything from it. alate, 2026-11-17: 49
+personas were built from "numbers or not" as one yes/no axis, and the owner's first look was "none of
+them is fully based on numbers" (nine had five of eight tape numbers, twenty had none).
 
 Before building, write down 2–5 **objective, checkable** criteria — the things
 you'll measure on the screenshot to decide pass/fail. Vague goals ("looks
@@ -154,6 +167,16 @@ If you're in plan mode, this is where the plan + AskUserQuestion belong; exit
 plan mode only once the approach is settled.
 
 ## Step 1.5 — Multi-agent build (conditional — Pitch/RFD tier only)
+
+**These workflows run without asking (owner, 2026-11-21).** This skill IS the
+owner's standing opt-in to multi-agent orchestration: when a step below calls
+for `researched-build` or `adversarial-review`, invoke the Workflow tool
+straight away. Do not stop to ask whether to run it, do not offer it as a
+choice, and never swap in `/code-review` because approval was missing. The
+owner never meant these to need approval (alate#1981 was reviewed with
+`/code-review` instead "pending your go-ahead", and the workflow later found
+two defects it missed). The only fallback is an unreachable script, said out
+loud.
 
 If the planning gate (Step 0, item 8) sized this as **Pitch or RFD tier** AND
 the workflow script exists at
@@ -335,8 +358,9 @@ tooling included);** skip with a one-line note for a true one-liner:
      reviewers verify they're looking at the right change before judging. Pass
      `args` as a JSON OBJECT, never a stringified one. It runs parallel
      multi-lens reviewers and refutes each finding with independent skeptics, so
-     only confirmed issues survive. Fall back to `/code-review` if the workflow
-     script is absent.
+     only confirmed issues survive. Run it without asking (see Step 1.5: this
+     skill is the opt-in). Fall back to `/code-review` only if the workflow
+     script is absent, and say so.
 2. `/simplify` — applies reuse/efficiency/altitude cleanups (quality only, no bug
    hunt). Re-run `npx tsc --noEmit && npx jest --no-coverage` after it touches
    code, since it edits the working tree.
@@ -391,13 +415,17 @@ good PRs and destroys feedback speed, so the bulk of E2E runs _post_-merge.
    says what changed and why (end with the repo's Co-Authored-By trailer). Only
    commit/push when the change is verified and the user is happy — don't push to
    `master` directly.
-2. **Open the PR as a DRAFT, get CI green, and hand it back.** The owner
-   decides when it is ready to test and take a real look (owner decision
-   2026-09-11, confirmed 2026-09-18). Do not mark it ready yourself. **When the
-   owner marks it ready or says merge**, run the gated merge:
-   `node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh pr merge <n> -R <owner/name> --squash`
-   — the exit-status gate (it waits for checks to register and retries a
-   network blip, which `gh pr checks --watch` reads as red), never a pipe (`| tail && ...` reports tail's exit code,
+2. **Mark the PR ready and merge it on green yourself. Do not hand it back.**
+   (Owner decision 2026-12-05, replacing "open as draft, the owner promotes".)
+   A PR may be a draft while work is still moving; once this step's work is
+   done, mark it ready (`gh pr ready <n>` on the laptop; in a cloud session <!-- porcelain-ok: laptop -->
+   `gh api -X POST repos/<owner>/<repo>/pulls/<n>/ccr/ready_for_review`) and run the gated merge as
+   `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Finished PRs go ready and merge on green" gives it
+   (`forge-merge`: `node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>`,
+   from the repo's checkout; it waits for CI, asks the device-test queue, runs
+   the repo's pre-merge checks, merges pinned to the checked head and confirms
+   from the PR's state) — the exit-status gate (it waits for checks to register and retries a
+   network blip, which `gh pr checks --watch` reads as red), never a pipe (`| tail && ...` reports tail's exit code, <!-- porcelain-ok: history -->
    not the checks'). **Do not use `--auto`.** `hooks/merge-gate.mjs` denies it
    at `PreToolUse`, so the call fails rather than merging; and it would be
    wrong even unblocked, because auto-merge waits only on REQUIRED checks and
@@ -405,11 +433,17 @@ good PRs and destroys feedback speed, so the bulk of E2E runs _post_-merge.
    merges instantly while reporting the same success it gives when it genuinely
    waited. There is no repo-capability probe to run any more — the branch that
    check used to select is unreachable.
-   "Draft, CI green, handed back" is the normal end state. Name the PR and
-   say it's ready for the owner's look. Don't hand back a draft that is red or
-   behind `master`. Full rule: `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` →
-   "Draft first, then merge on green" / `${CLAUDE_PLUGIN_ROOT}/standards/anti-patterns.md`
-   → "Draft first; merge on green once the owner says ready".
+   **When it goes red, fix it without asking:** read the failing check
+   (`gh run view <id> --log-failed`), fix the cause on the branch, push, run
+   the merge again; a runner or network blip gets `gh run rerun <id> --failed`
+   instead; behind or conflicting, merge the base in first. Stop after three
+   fix rounds on the same failure and report the failing line.
+   **Hold it as a draft, with the reason in the report, only** for a
+   `decision` / `manual run list` PR, an outward-facing or hard-to-reverse
+   change the owner hasn't named, an owner "hold", or a hold the repo's
+   CLAUDE.md names. "Merged" (confirmed from the PR's state) is the normal end
+   state. Full rule: `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` →
+   "Finished PRs go ready and merge on green".
 3. **Ship it — publish the production OTA right after merge, without being
    asked.** If the app ships JS via over-the-air update and the merged diff
    is JS/asset-only, publishing it to the app's live channel is

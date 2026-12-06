@@ -9,7 +9,9 @@
 // is now a lookup.
 //
 // THE RULE: a PR that an OPEN device test verifies does not merge unless the
-// PR carries `device-unverified`. The label is the point, not a loophole.
+// PR carries `device-unverified`, or every such test says it runs after ship
+// (`**Runs:** after ship`) or that the change is behind a flag
+// (`**Behind flag:** V2`): owner, 2026-12-02. The label is the point, not a loophole.
 // Shipping before a device pass is often right — an OTA-delivered change can
 // only be tested once it ships — so the choice stays available. It just stops
 // being silent, and the label stays on the PR as the record.
@@ -28,7 +30,13 @@
 
 const path = require('path');
 
-const { REPOS, LABELS, itemFromIssue, parseGh } = require('./queue-lib');
+const {
+  REPOS,
+  LABELS,
+  itemFromIssue,
+  parseGh,
+  labelKey,
+} = require('./queue-lib');
 
 const { gh } = require(path.join(
   __dirname,
@@ -42,6 +50,10 @@ const { gh } = require(path.join(
 ));
 
 const UNVERIFIED_LABEL = 'device-unverified';
+
+/** A real flag name (V2, wip-search): not "none", "-", or a stray `--flag`
+ *  that `--behind-flag` with no value picked up. Only a name waives the gate. */
+const FLAG_NAME = /^(?!(?:none|no|n\/a|false)$)[A-Za-z][\w.-]*$/i;
 
 /** The device-test queue a repo belongs to, or null when it has none. */
 function trackedRepo(slug) {
@@ -83,11 +95,31 @@ function deviceVerification({ repoDef, pr, prLabels, issues, error }) {
   }
 
   const number = String(pr).replace(/^#/, '');
-  const tests = issues
+  const items = issues
     .filter(i => !i.pull_request && i.state !== 'closed')
     .map(i => itemFromIssue(i, repoDef.key))
-    .filter(item => item.pr === number)
-    .map(item => item.testId);
+    .filter(item => item.pr === number);
+
+  // Owner, 2026-12-02: a test that can only run once the change reaches the
+  // phone ("after ship"), or one for a change behind a feature flag, does not
+  // hold the merge; testing right after the OTA train is fine. Both marks are
+  // the enqueuer's statement (the forge#104 caveat), so the result names them.
+  const waiver = item =>
+    /^after ship$/i.test(item.runs || '')
+      ? 'runs after ship'
+      : FLAG_NAME.test(item.behindFlag || '')
+      ? `is behind ${item.behindFlag}`
+      : null;
+  const waived = items.filter(waiver);
+  const tests = items.filter(item => !waiver(item)).map(item => item.testId);
+
+  if (tests.length === 0 && waived.length > 0) {
+    return {
+      status: 'clear',
+      detail: waived.map(item => `${item.testId} ${waiver(item)}`).join('; '),
+      tests: waived.map(item => item.testId),
+    };
+  }
 
   if (tests.length === 0) {
     return {
@@ -97,7 +129,7 @@ function deviceVerification({ repoDef, pr, prLabels, issues, error }) {
     };
   }
 
-  const labels = prLabels.map(l => String(l).toLowerCase());
+  const labels = prLabels.map(l => labelKey(String(l)).toLowerCase());
   if (labels.includes(UNVERIFIED_LABEL)) {
     return {
       status: 'clear',
@@ -157,8 +189,42 @@ async function fetchVerification(repoSlug, pr) {
   }
 }
 
+/**
+ * What to tell someone whose merge an open device test refuses (forge#104).
+ * One text for every gate that asks (the merge-gate hook, forge-merge), so
+ * the steps cannot drift apart. The label's name, colour and description
+ * come from the registry, so the create step cannot mint a drifted copy.
+ */
+function deviceRefusal({ detail, repo, pr }) {
+  const label = require(path.join(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'tools',
+    'labels',
+    'lib',
+    'labels.js'
+  )).labelSpec(UNVERIFIED_LABEL);
+  return [
+    `Refused: ${detail} — nobody has seen this change pass on a device yet (forge#104).`,
+    '\n\nEither:',
+    '\n  1. Run the test first (/forge:device-test), close it `completed` when it passes, then merge; or',
+    '\n  2. Merge before a device pass ON PURPOSE, and say so on the PR, where it stays:',
+
+    // REST, not `gh label create` / `gh pr edit`: those go through GraphQL,
+    // which a cloud session refuses (forge#218).
+    `\n     gh api -X POST repos/${repo}/labels -f name='${label.name}' -f color='${label.color}' -f description='${label.description}' || true`,
+    `\n     gh api -X POST repos/${repo}/issues/${pr}/labels -f 'labels[]=${label.name}'`,
+    '\n\nShipping first is often right — an OTA-delivered change can only be tested once it ships.',
+    ' What this changes is that it is no longer silent. Do not add the label just to get past this',
+    ' gate: if the change has not been thought about, ask the user.',
+  ].join('');
+}
+
 module.exports = {
   UNVERIFIED_LABEL,
+  deviceRefusal,
   trackedRepo,
   deviceVerification,
   fetchVerification,

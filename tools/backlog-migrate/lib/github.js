@@ -8,10 +8,14 @@
 // stop. Stopping is safe because the ledger is flushed after every write.
 
 const { execFileSync } = require('child_process');
+const rest = require('../../github-rest/lib/rest');
 
 const OWNER = 'Tessellate-Studio';
-const MIN_GH = [2, 94, 0]; // --parent / --blocked-by / issueType arrived in 2.94
-const LIST_LIMIT = 3000;
+
+// The floor once guarded porcelain flags (--parent, --blocked-by) this client
+// no longer uses (forge#218: it is REST now). Kept as the gh version the
+// migration was verified with.
+const MIN_GH = [2, 94, 0];
 
 const slug = repo => (repo.includes('/') ? repo : `${OWNER}/${repo}`);
 
@@ -98,159 +102,35 @@ class Pacer {
   }
 }
 
+/**
+ * The sync client the migration, `wi new` and label bootstrap use. Every call
+ * is `gh api` on a REST path, through tools/github-rest: `gh issue …` and
+ * `gh label …` go through GraphQL, which a cloud session refuses (forge#218).
+ * REST lists read every page, so there is no truncated list to dedupe on.
+ */
 function makeGithub({ run = defaultRun } = {}) {
-  const json = (args, input) => JSON.parse(run(args, input) || 'null');
-
-  function list(kind, repo, { state = 'all', fields, limit = LIST_LIMIT }) {
-    const rows = json([
-      kind,
-      'list',
-      '-R',
-      slug(repo),
-      '--state',
-      state,
-      '-L',
-      String(limit),
-      '--json',
-      fields,
-    ]);
-
-    // `gh … list` truncates silently at -L. A full page means we cannot
-    // tell "all of them" from "the first N", and dedupe on a partial list
-    // is how duplicates get filed — so refuse rather than guess.
-    if (rows.length >= limit) {
-      throw new Error(
-        `${kind} list for ${repo} hit the ${limit} limit — refusing to dedupe on a partial list`
-      );
-    }
-    return rows;
-  }
-
+  const r = (fn, ...a) => fn(run, ...a);
   return {
     version: () => parseVersion(run(['--version'])),
-    listIssues: (repo, o = {}) =>
-      list('issue', repo, { fields: 'number,title,body,state,labels', ...o }),
-    listPrs: (repo, o = {}) =>
-      list('pr', repo, {
-        state: 'open',
-        fields: 'number,title,state,labels,isDraft',
-        ...o,
-      }),
-    listLabels: repo =>
-      json([
-        'label',
-        'list',
-        '-R',
-        slug(repo),
-        '-L',
-        '500',
-        '--json',
-        'name,color,description',
-      ]),
-    createLabel: (repo, l) =>
-      run([
-        'label',
-        'create',
-        l.name,
-        '-R',
-        slug(repo),
-        '--color',
-        l.color,
-        '--description',
-        l.description,
-      ]),
+    listIssues: (repo, { state = 'all' } = {}) =>
+      r(rest.listIssues, slug(repo), { state }),
+    listPrs: (repo, { state = 'open' } = {}) =>
+      r(rest.listPrs, slug(repo), { state }),
+    listLabels: repo => r(rest.listLabels, slug(repo)),
+    createLabel: (repo, l) => r(rest.createLabel, slug(repo), l),
 
     // `l.name` is the label as it exists; `l.newName` renames (case fixes).
-    editLabel: (repo, l) =>
-      run([
-        'label',
-        'edit',
-        l.name,
-        '-R',
-        slug(repo),
-        ...(l.newName && l.newName !== l.name ? ['--name', l.newName] : []),
-        '--color',
-        l.color,
-        '--description',
-        l.description,
-      ]),
-    viewIssue: (repo, n) =>
-      json([
-        'issue',
-        'view',
-        String(n),
-        '-R',
-        slug(repo),
-        '--json',
-        'number,title,body,comments,labels,state',
-      ]),
-    createIssue(repo, { title, body, labels = [], parent }) {
-      const args = [
-        'issue',
-        'create',
-        '-R',
-        slug(repo),
-        '--title',
-        title,
-        '--body-file',
-        '-',
-      ];
-      if (labels.length) {
-        args.push('--label', labels.join(','));
-      }
-      if (parent) {
-        args.push('--parent', String(parent));
-      }
-      const url = run(args, body).trim().split('\n').pop();
-      const m = url.match(/\/issues\/(\d+)$/);
-      if (!m) {
-        throw new Error(`gh issue create returned no issue URL: ${url}`);
-      }
-      return { number: Number(m[1]), url };
-    },
-    comment: (repo, n, body) =>
-      run(
-        ['issue', 'comment', String(n), '-R', slug(repo), '--body-file', '-'],
-        body
-      ),
-    addLabels: (repo, n, labels) =>
-      run([
-        'issue',
-        'edit',
-        String(n),
-        '-R',
-        slug(repo),
-        '--add-label',
-        labels.join(','),
-      ]),
+    editLabel: (repo, l) => r(rest.editLabel, slug(repo), l),
+    viewIssue: (repo, n) => r(rest.viewIssue, slug(repo), n),
+    createIssue: (repo, issue) => r(rest.createIssue, slug(repo), issue),
+    comment: (repo, n, body) => r(rest.commentIssue, slug(repo), n, body),
+    addLabels: (repo, n, labels) => r(rest.addLabels, slug(repo), n, labels),
     removeLabels: (repo, n, labels) =>
-      run([
-        'issue',
-        'edit',
-        String(n),
-        '-R',
-        slug(repo),
-        '--remove-label',
-        labels.join(','),
-      ]),
+      r(rest.removeLabels, slug(repo), n, labels),
 
     // Close, never delete: deletion is irreversible and not an agent action
     // (RFD 004 §7). There is deliberately no delete method in this module.
-    closeIssue: (repo, n, { reason = 'not planned', comment } = {}) => {
-      const args = [
-        'issue',
-        'close',
-        String(n),
-        '-R',
-        slug(repo),
-        '--reason',
-        reason,
-      ];
-      if (comment) {
-        args.push('--comment', comment);
-      }
-      return run(args);
-    },
+    closeIssue: (repo, n, o = {}) => r(rest.closeIssue, slug(repo), n, o),
   };
 }
 
@@ -264,5 +144,4 @@ module.exports = {
   retryAfterMs,
   slug,
   MIN_GH,
-  LIST_LIMIT,
 };

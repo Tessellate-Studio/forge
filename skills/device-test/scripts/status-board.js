@@ -17,6 +17,8 @@ const {
   checkGhReady,
   collect,
   daysSince,
+  isStaleBuild,
+  isStaleAgentItem,
   describeDeviceClaim,
   fetchDeviceClaims,
   REPOS,
@@ -178,11 +180,15 @@ function renderRepo(result, opts) {
         ? chalk.bold(item.priority)
         : chalk.dim('P?');
       const claimed = item.claimed ? chalk.yellow(' 🚧') : '';
+      const stale =
+        isStaleBuild(item) || isStaleAgentItem(item) ? chalk.red(' STALE') : '';
 
       // `🧪N` = N steps a worktree check can still run, no phone needed.
       const code = item.codeSteps ? chalk.cyan(` 🧪${item.codeSteps}`) : '';
       lines.push(
-        `  ${statusIcon(item)}  ${priority}  ${id}${claimed}${code}  ${clip(
+        `  ${statusIcon(
+          item
+        )}  ${priority}  ${id}${claimed}${code}${stale}  ${clip(
           item.title,
           72
         )}${ageStr}${notes}  ${pr}  ${chalk.dim(extra)}`
@@ -308,7 +314,11 @@ async function runEnqueue(argv) {
         'usage: dtq enqueue --repo <alate|mood-layer|badige|loom> --intent "<what this proves>"\n' +
           '                   [--verifies <pr>] [--sha <sha>] [--delivery <how it reaches the device>]\n' +
           '                   [--needs-runtime <version>] [--why <why a device is needed>]\n' +
+          '                   [--after-ship]  (it can only run once the change reaches the phone)\n' +
+          '                   [--behind-flag <flag>]  (the change is behind a feature flag, e.g. V2)\n' +
+          '                   [--seed "<app state the steps need: cards, verdicts, profile, gender, size, state>"]\n' +
           '                   [--priority <P0-P3>]  (default: copied from what it verifies, else P2)\n' +
+          '                   [--area <area>]  (default: copied from what it verifies; required in alate and loom)\n' +
           '                   [--step "<one step>"]... [--expect "<one expectation>"]... [--dry-run]\n\n' +
           'Prefix a step with "HUMAN:" to mark it as needing a person — that is what labels the issue needs-human.'
       )
@@ -325,8 +335,12 @@ async function runEnqueue(argv) {
       sha: arg('sha'),
       delivery: arg('delivery'),
       needsRuntime: arg('needs-runtime'),
+      afterShip: argv.includes('--after-ship'),
+      behindFlag: arg('behind-flag'),
       why: arg('why'),
+      seed: arg('seed'),
       priority: arg('priority'),
+      area: arg('area'),
       steps: many('step'),
       expect: many('expect'),
     },
@@ -335,6 +349,11 @@ async function runEnqueue(argv) {
   if (result.body) {
     console.log(chalk.bold(`would ${result.action}: ${result.title}`));
     console.log(chalk.dim(`labels: ${result.labels.join(', ')}`));
+    if (result.missing && result.missing.length && !result.existing) {
+      console.log(
+        chalk.red(`would be refused: missing ${result.missing.join('; ')}`)
+      );
+    }
     if (result.existing) {
       console.log(
         chalk.yellow(
@@ -411,8 +430,16 @@ async function main() {
       process.exit(1);
     }
 
+    // Fail closed, as `wip board` does (forge#215): a repo or device lock
+    // that could not be read makes the whole board exit 1, so nothing that
+    // scripts against dtq can read a partial board as a complete one.
+    const incomplete = results.some(r => r.error) || devices.some(d => d.error);
+    process.exitCode = incomplete ? 1 : 0;
+
     if (opts.json) {
-      console.log(JSON.stringify({ repos: results, devices }, null, 2));
+      console.log(
+        JSON.stringify({ repos: results, devices, incomplete }, null, 2)
+      );
       return;
     }
 
@@ -420,6 +447,14 @@ async function main() {
       process.stdout.write('\x1Bc'); // clear screen, keep scrollback intact
     }
     console.log(render(results, opts, devices));
+    if (incomplete) {
+      console.error(
+        chalk.red.bold(
+          'BOARD INCOMPLETE: some queues could not be read (above). A phone ' +
+            'that is not shown as held is UNKNOWN, not free.'
+        )
+      );
+    }
   }
 
   await tick();

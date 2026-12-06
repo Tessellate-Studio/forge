@@ -21,6 +21,10 @@
 //    PRs merged into alate on 2026-09-01/03 have no row. So the append happens
 //    here, as a consequence of merging rather than a thing to remember.
 //
+// 3. The merge is pinned to the commit whose CI was read, and its outcome is
+//    the PR's STATE, not the call's exit code (forge#227). It goes through
+//    the same step as forge-merge (tools/merge/lib/merge.js pinnedMerge).
+//
 // There is NO `--auto` code path and no `--force`. A gate the caller can
 // decline to invoke is not a gate, which is why this performs the merge
 // itself rather than returning a verdict for someone to honour.
@@ -32,6 +36,10 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const { readCi, readFiles } = require('./lib/github');
+const rest = require('../github-rest/lib/rest');
+const { readStart, pinnedMerge } = require('../merge/lib/merge');
+const { mergeOutcome } = require('./lib/outcome');
 const {
   routeFix,
   summariseChecks,
@@ -68,7 +76,8 @@ const USAGE = `safe-merge — merge an automated fix only when the checks that e
   --why      <free text>         optional  (recorded, never routed on)
   --dry-run                      optional  (print the verdict, merge nothing)
 
-Exit: 0 merged · 10 refused · 11 merged but the log append failed · 2 usage · 1 internal`;
+Exit: 0 merged · 10 refused · 11 merged but the log append failed · 2 usage ·
+1 internal, or the merge outcome could not be read (look at the PR before retrying)`;
 
 // ---------------------------------------------------------------------------
 // Process plumbing
@@ -123,30 +132,15 @@ const gh = (args, input) => run('gh', args, input);
 // ---------------------------------------------------------------------------
 
 /** CI. Fetch only — the bucket-to-status rules live in summariseChecks, where they are tested. */
-async function observeCi(repo, pr) {
-  const result = await gh([
-    'pr',
-    'checks',
-    String(pr),
-    '-R',
-    repo,
-    '--json',
-    'name,bucket',
-  ]);
-  if (!result.ok && !result.stdout) {
-    const detail = result.stderr || 'gh pr checks failed';
+async function observeCi(repo, sha) {
+  const read = await readCi(gh, repo, sha);
+  if (!read.ok) {
     return {
       status: 'unknown',
-      detail: `gh-unavailable: ${detail}`.slice(0, 200),
+      detail: `gh-unavailable: ${read.detail}`.slice(0, 200),
     };
   }
-  let checks;
-  try {
-    checks = JSON.parse(result.stdout);
-  } catch (error) {
-    return { status: 'unknown', detail: 'could not parse gh pr checks output' };
-  }
-  return summariseChecks(checks);
+  return summariseChecks(read.checks);
 }
 
 /**
@@ -191,22 +185,8 @@ async function observeCooldown(repo, paths) {
 
 /** Diff facts. Line counts are production-only, so a big test file never fails the shape check. */
 async function observeDiff(repo, pr) {
-  const result = await gh([
-    'pr',
-    'view',
-    String(pr),
-    '-R',
-    repo,
-    '--json',
-    'files',
-  ]);
-  if (!result.ok) {
-    return null;
-  }
-  let files;
-  try {
-    files = JSON.parse(result.stdout).files || [];
-  } catch (error) {
+  const files = await readFiles(gh, repo, pr);
+  if (!files) {
     return null;
   }
   const classified = classifyFiles(files.map(file => file.path));
@@ -357,20 +337,31 @@ function usageError(message) {
  * a merged PR with no breadcrumb is a different situation from a refusal, and
  * the two must not be reported the same way.
  */
-async function mergeAndRecord(options) {
-  const merge = await gh([
-    'pr',
-    'merge',
-    String(options.pr),
-    '-R',
-    options.repo,
-    '--squash',
-  ]);
-  if (!merge.ok) {
-    process.stderr.write(`\nmerge failed: ${merge.stderr}\n`);
-    return EXIT.REFUSED;
+/** A merge step's result that is not this run's merge: report it, and the exit it maps to. */
+function notMerged(result) {
+  process.stdout.write(`\n${result.line}\n`);
+  if (result.detail) {
+    process.stderr.write(`${result.detail}\n`);
   }
-  process.stdout.write(`\nMerged ${options.repo}#${options.pr}.\n`);
+  return mergeOutcome(result) === 'unknown' ? EXIT.INTERNAL : EXIT.REFUSED;
+}
+
+async function mergeAndRecord(options, sha, prView) {
+  const merged = await pinnedMerge({
+    repo: options.repo,
+    pr: options.pr,
+    sha,
+    prView,
+    merge: pinned =>
+      rest.prMerge(rest.throwing(gh), options.repo, options.pr, {
+        sha: pinned,
+      }),
+    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+  });
+  if (mergeOutcome(merged) !== 'record') {
+    return notMerged(merged);
+  }
+  process.stdout.write(`\n${merged.line}\n`);
 
   const today = new Date().toISOString().slice(0, 10);
   const prLink = `[#${options.pr}](https://github.com/${options.repo}/pull/${options.pr})`;
@@ -417,11 +408,22 @@ async function main() {
     return usageError('--declare must be exactly "guard" or "rewrite"');
   }
 
-  const diff = await observeDiff(options.repo, options.pr);
-  const [ci, cooldown, deviceVerification] = await Promise.all([
-    observeCi(options.repo, options.pr),
-    observeCooldown(options.repo, diff ? diff.productionFiles : []),
+  // The head commit, read once (the same first step as forge-merge): CI is
+  // read on it, and only it is merged. The reads that do not need it run
+  // alongside.
+  const prView = () => rest.prView(rest.throwing(gh), options.repo, options.pr);
+  const [opened, diff, deviceVerification] = await Promise.all([
+    readStart(prView, `${options.repo}#${options.pr}`),
+    observeDiff(options.repo, options.pr),
     fetchVerification(options.repo, options.pr),
+  ]);
+  if (opened.fail) {
+    return notMerged(opened.fail);
+  }
+  const head = opened.start.headRefOid;
+  const [ci, cooldown] = await Promise.all([
+    observeCi(options.repo, head),
+    observeCooldown(options.repo, diff ? diff.productionFiles : []),
   ]);
   const verdict = routeFix({
     diff,
@@ -443,7 +445,7 @@ async function main() {
     return EXIT.MERGED;
   }
 
-  return mergeAndRecord(options);
+  return mergeAndRecord(options, head, prView);
 }
 
 main()

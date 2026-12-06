@@ -27,18 +27,18 @@ This file is the operational manual for Step 1 of the roadmap-pulse workflow —
 
 **The check, cheapest first:**
 
-1. `closedByPullRequestsReferences` (already in the list call) holds a **merged** PR while the issue is still open. That PR said `Closes #N` and merged, but the close didn't happen (merged into a non-default branch, for example).
+1. `closedByPullRequestsReferences` holds a **merged** PR while the issue is still open. REST has no such field, so read it from the timeline (step 2), and only for the issues one search names: `gh api -X GET --paginate search/issues -f q="repo:<owner>/<repo> is:issue is:open linked:pr" -f per_page=100 --jq '.items[].number'`. One call per repo instead of a timeline read per open issue. That PR said `Closes #N` and merged, but the close didn't happen (merged into a non-default branch, for example).
 2. The issue timeline has a `cross-referenced` event from a merged PR:
    ```bash
-   gh api "repos/<owner>/<repo>/issues/<N>/timeline" --paginate \
+   gh api "repos/<owner>/<repo>/issues/<N>/timeline?per_page=100" --paginate \
      --jq '.[] | select(.event=="cross-referenced") | .source.issue | select(.pull_request.merged_at != null) | "\(.number) \(.title) \(.pull_request.merged_at)"'
    ```
    A cross-reference is only a mention. Read the PR before concluding it shipped the item.
 3. The squash-merge grep below, with a distinctive phrase from the issue title, against `origin/<default>`.
 
 **Verdict:** post **one** evidence comment, starting with the hidden marker `<!-- pulse:suspect-shipped -->` (template: `rewrite-patterns.md` → "Issue rewrites"). On later runs, **edit** that comment rather than posting another. Find it with
-`gh api "repos/<owner>/<repo>/issues/<N>/comments" --paginate --jq '.[] | select(.body | contains("pulse:suspect-shipped")) | .id'`
-and update it with `gh api -X PATCH "repos/<owner>/<repo>/issues/comments/<id>" -f body=…`. List the issue under "Close these?". A manual run closes it with `--reason completed` and the proof, once the owner confirms.
+`gh api "repos/<owner>/<repo>/issues/<N>/comments?per_page=100" --paginate --jq '.[] | select(.body | contains("pulse:suspect-shipped")) | .id'`
+and update it with `gh api -X PATCH "repos/<owner>/<repo>/issues/comments/<id>" -f body=…`. List the issue under "Close these?". A manual run closes it with `state_reason=completed` and the proof, once the owner confirms.
 
 The partial-implementation gotcha below applies in full: if only part shipped, the verdict is "narrow the body", not "close".
 
@@ -117,7 +117,7 @@ If none are present, the issue is **deferred-without-source**. **Verdict:** Arti
 
 ## Stale file:line citations
 
-Run the algorithm below over each open issue body. A confirmed drift is fixed by **editing the body in place** (`gh issue edit N -R <repo> --body-file <file>`; GitHub keeps the edit history), plus **one** comment naming the old → new citation, so the change is visible to anyone watching the issue. This is the one body edit a cron run makes on its own: it changes no state, only a pointer. Read the body fresh right before editing, and change only the citation, so a human's concurrent edit isn't overwritten.
+Run the algorithm below over each open issue body. A confirmed drift is fixed by **editing the body in place** (`gh api -X PATCH repos/<repo>/issues/N -F body=@<file>`; GitHub keeps the edit history), plus **one** comment naming the old → new citation, so the change is visible to anyone watching the issue. This is the one body edit a cron run makes on its own: it changes no state, only a pointer. Read the body fresh right before editing, and change only the citation, so a human's concurrent edit isn't overwritten.
 
 **Symptom:** an issue cites a path like `mobile/src/screens/FitResultScreen.tsx:1055`, but the file has been refactored — the line number no longer points at the symbol the surrounding text implies.
 
@@ -201,7 +201,7 @@ select prosrc from pg_proc where proname = '<function>';
 # Registered CI runners / infra by name — job history answers "is it alive"
 # even when the org endpoint 403s.
 gh api repos/<org>/<repo>/actions/runs/<id>/jobs --jq '.jobs[]|"\(.name) \(.runner_name)"'
-gh repo list <org> --limit 30 --json name   # does the cited repo exist at all?
+gh api repos/<org>/<repo> --jq .full_name   # does the cited repo exist at all? (404 = no)
 ```
 
 **Where the claim lives:** the body's "Done when" / `**Verify:**` block and any "what's left". On a cron run, the probe output goes in a comment and "Done when" is narrowed in the body; closing waits for a manual run.

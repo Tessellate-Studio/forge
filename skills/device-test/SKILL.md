@@ -1,6 +1,6 @@
 ---
 name: device-test
-description: Drains the open `device-test` issues (one GitHub issue per test) across every Tessellate app with a queue — the three mobile apps (alate, mood-layer, badige) plus loom, whose items are browser-verified rather than adb-driven — AGENT-FIRST, and always runs its actual work in a cost-controlled model:sonnet subagent regardless of the invoking session's model. That subagent IS the drain and never delegates further: it executes every adb-automatable step itself (launch, taps, text entry, screenshots, logcat) and verifies Expect from what it captures; the human is pulled in only for steps marked HUMAN: (gesture feel, camera/biometrics, real accounts, iOS). Sessions enqueue tests per forge standards/workflows.md → "Device-test queue"; this skill fetches every OPEN item, verifies the right build/OTA is on the connected device per app, runs or walks every step of each test and records a per-step outcome (a failed step never skips the independent ones; a step nobody ran reads as not run), and closes each passed test issue as completed (a failed one is labelled `failed` and left open) — filing failures instead of fixing mid-drain, and spinning up a tracked chip for every failure it files so the bug is chased to completion instead of accumulating as an unowned issue (later drains re-check each open `failed` test and re-spawn a dead chip). Tests that need a fresh native build (no OTA can reach them) get labelled `needs-build` instead of tested — OTA-deliverable changes always test immediately, ad hoc or scheduled, never gated by a build cadence. Self-schedules a daily drain (9am local by default) that skips needs-build items, plus a separate weekly task that dispatches builds only for apps with a needs-build backlog (the one standing exception to the no-automatic-builds CI-spend rule). Use whenever the user asks to "drain the device test queue", "run device tests", "what needs testing on my phone", "device test session", passively "anything waiting on my phone?" — or on a schedule/idle moment whenever a device is adb-connected: agent-only items need no invitation. Empty queues everywhere is a valid, quiet result. Output is a wrap-up table: passed / failed→filed / needs-build→unblock / needs-human, with what unblocks each.
+description: Drains the open `device-test` issues (one GitHub issue per test) across every Tessellate app with a queue — the three mobile apps (alate, mood-layer, badige) plus loom, whose items are browser-verified rather than adb-driven — AGENT-FIRST, and always runs its actual work in a cost-controlled model:sonnet subagent regardless of the invoking session's model. That subagent IS the drain and never delegates further: it executes every adb-automatable step itself (launch, taps, text entry, screenshots, logcat) and verifies Expect from what it captures; the human is pulled in only for steps marked HUMAN: (gesture feel, camera/biometrics, real accounts, iOS) — never for missing app data, which the drain seeds itself (Step 2c). Sessions enqueue tests per forge standards/workflows.md → "Device-test queue"; this skill fetches every OPEN item, verifies the right build/OTA is on the connected device per app, runs or walks every step of each test and records a per-step outcome (a failed step never skips the independent ones; a step nobody ran reads as not run), and closes each passed test issue as completed (a failed one is labelled `failed` and left open) — filing failures instead of fixing mid-drain, and spinning up a tracked chip for every failure it files so the bug is chased to completion instead of accumulating as an unowned issue (later drains re-check each open `failed` test and re-spawn a dead chip). Tests that need a fresh native build (no OTA can reach them) get labelled `needs-build` instead of tested — OTA-deliverable changes always test immediately, ad hoc or scheduled, never gated by a build cadence. Self-schedules a daily drain (9am local by default) that skips needs-build items, plus a separate weekly task that dispatches builds only for apps with a needs-build backlog (the one standing exception to the no-automatic-builds CI-spend rule). Use whenever the user asks to "drain the device test queue", "run device tests", "what needs testing on my phone", "device test session", passively "anything waiting on my phone?" — or on a schedule/idle moment whenever a device is adb-connected: agent-only items need no invitation. Empty queues everywhere is a valid, quiet result. Output is a wrap-up table: passed / failed→filed / needs-build→unblock / needs-human, with what unblocks each.
 ---
 
 # Device test drain
@@ -96,7 +96,9 @@ call — not at the top of the turn, not "we checked a few minutes ago" — run
 `dtq` and read its **Devices** block fresh. It names, per phone, the test and
 session holding it: the phone is busy while any open `device-test` issue holds
 a live 🚧 claim naming it (`wip claim … --device`; loom never claims a device
-because it never uses adb). It prints `? UNREADABLE` — a reason to stop, never
+because it never uses adb), or a live claim by a `drain-…` holder with no
+Device line on a phone app's test (not loom), which holds the Pixel
+(forge#233). It prints `? UNREADABLE` — a reason to stop, never
 "free" — when any queue cannot be read. Two rules follow from how this failed:
 
 - **A completion notification is NOT evidence that a drain stopped.** "No live
@@ -254,9 +256,10 @@ untested for no stated reason.
    - **Without `--paginate` you get only the first 100**, and the ones you
      lose are the newest — exactly what a drain needs. `queue-lib.js` already
      paginates; it is hand-rolled `gh api` calls inside a session that forget.
-   - **`gh api`, not `gh issue list --json`** — the latter fails outright on
+   - **`gh api`, not `gh issue list --json`** — the latter fails outright on <!-- porcelain-ok: refused form -->
      gh 2.98.0 ("invalid character '{' after object key") for every field
-     combination, taking the whole fetch down.
+     combination, taking the whole fetch down, and a cloud session refuses
+     it in any case (GraphQL, forge#220).
    - **An empty response is not an empty queue.** `gh` can return nothing
      without failing; reading that as `[]` printed `alate  nothing pending`
      while alate held 17 open tests (2026-09-09). `queue-lib.parseGh` refuses
@@ -294,9 +297,13 @@ untested for no stated reason.
      Say who holds it, which test, when it last touched the phone, and what
      it's waiting on; then stop **the device half of the drain**. Fetching,
      reading, reporting and every **loom** item are still fine — those never
-     touch the handset; `adb` is what's off-limits. A device claim is alive
-     whenever it was touched inside the last 30 minutes, **however long ago it
-     was taken**, and one marked `Waiting on: human` is alive indefinitely.
+     touch the handset; `adb` is what's off-limits. A held device claim is
+     alive until it is released, its test closes, or it is taken over:
+     **silence does not free the phone** (forge#233). Past 30 minutes with no
+     touch, Devices adds "silent … still held": take it with `--force` only
+     when you know its drain is gone (the owner says so, or its session is
+     dead). One `--force` takes the phone from every holder at once: its
+     claim names them all on a `Took over:` line.
    - **Free** → pick a holder name once (`drain-` + 4 random hex) and pass
      `--holder <it>` to EVERY `wip` call this drain makes — you share the
      launching session's id, so without it you and a sibling drain are the
@@ -330,7 +337,9 @@ untested for no stated reason.
    way round: a closed test drops out of the lock, and the moment you hold no
    claim on an open test the phone reads free.
 
-   It is advisory — nothing stops a raw `adb` command. It exists because two
+   The `adb-guard` hook refuses any phone-changing adb command from a session
+   that holds no live claim on that phone ("Claiming the device" in
+   workflows.md), so claim before the first tap. The claim exists because two
    sessions drove the same handset on 2026-09-01, and again on **2026-09-07**,
    when a nested drain that had not claimed yet was indistinguishable from no
    drain at all, a replacement was launched into the gap, and the two
@@ -351,7 +360,7 @@ untested for no stated reason.
 Classify every open test by its labels first, then (for the rest) by Steps:
 
 - **Labelled `failed`** — a previous drain filed this one. It is open work,
-  so it gets re-checked every drain: read the bug it links (`gh issue view`).
+  so it gets re-checked every drain: read the bug it links (`gh api repos/<repo>/issues/<bug>`).
   **Bug closed** → re-run the test now; if it passes, remove `failed` and
   close the test `completed`, which is the only thing that actually retires a
   failure. **Bug still open** → check whether its recorded `task_id` chip is
@@ -363,8 +372,14 @@ Classify every open test by its labels first, then (for the rest) by Steps:
   across several drains is worth saying out loud, not quietly re-listing.
 - **Labelled `needs-build`** — a previous drain already determined this test
   can't be reached by any OTA and the installed build predates it. On a
-  **daily** run, skip these entirely (see "Self-scheduled automation" above —
-  that's the whole point of the label). On an **ad hoc** run (the user
+  **daily** run, skip its TEST STEPS (see "Self-scheduled automation" above),
+  but never its comments or bookkeeping: read any `owner-replied` first and
+  act on it (a change request gets a fix chip, `task_id` recorded); check the
+  item has `Blocker:` and `Next:` lines and add them if missing. The item is
+  an AGENT work item (`workflows.md` → "needs-build is an AGENT work item"):
+  if `dtq` shows it `STALE` (over 14 days), list it in the wrap-up as a
+  failure of the agents and spawn a chip for its `Next:` action. The drain
+  itself never dispatches the build (the build task or a chip does). On an **ad hoc** run (the user
   explicitly asked right now), it's fine to give Step 2's version check one
   more cheap look in case a human already installed a newer build since the
   label was added — if it's now satisfiable, remove `needs-build` and treat it
@@ -384,7 +399,12 @@ Classify every open test by its labels first, then (for the rest) by Steps:
   3), no question asked.** This is the self-maintenance path — the user should
   not be consulted about tests an agent can execute and judge from a
   screenshot/logcat (or a page read and its console).
-- **Open, `needs-human`** (at least one `HUMAN:` step): present one short table —
+- **Open, with a stale clock** — an agent-runnable item (no `HUMAN:` step) open
+  over 7 days, `dtq` marked `STALE`: list it in the wrap-up as an agent failure
+  and work it this drain ([`workflows.md` → "A drain prepares its
+  data"](../../standards/workflows.md), item 7).
+- **Open, `needs-human`** (at least one `HUMAN:` step; missing data is never
+  a `HUMAN:` step, Step 2c seeds it): present one short table —
   app · item · the specific `HUMAN:` steps · Needs runtime · testable-now
   verdict — and walk them with the user if they're present. If the user isn't
   in the loop right now (including every automated daily/weekly run — there is
@@ -499,6 +519,15 @@ disconnected or absent, and it runs before Step 0.4's claim matters.
 Same model rule as the rest: you run this yourself inside the one sonnet
 subagent — no nested agents.
 
+### Step 2c — Seed: build the data the steps need, before walking them
+
+For each item whose steps need app state, build it first, as
+[`workflows.md` → "A drain prepares its data"](../../standards/workflows.md)
+says: it is the single home for the Seed field, where to build, the standard
+deck, re-seeding after a step spoils it, and what counts as a drain failure.
+This step only runs it. Missing data is never `needs-human`; a seed you cannot
+build goes in the wrap-up's drain failures, with a chip.
+
 ### Step 3 — Execute the items, agent-first
 
 For each OPEN item on the current app:
@@ -522,7 +551,8 @@ For each OPEN item on the current app:
    Coordinates: take a screenshot first and derive tap targets from it rather
    than guessing; if a target can't be located confidently after two
    attempts, downgrade the item to needs-human with a note — never close on
-   a guessed tap.
+   a guessed tap. (A target you cannot find because the data is missing is not
+   this case: go back to Step 2c and seed it.)
 
    **Prove the app owns the screen before every input and after every
    capture.** `adb shell input` drives whatever is in front. On alate
@@ -539,6 +569,10 @@ For each OPEN item on the current app:
      esac
    }
    tap()  { need_app || return 1; adb shell input tap "$1" "$2"; }
+   # Prefer a label to a pixel: the layout may have moved since your last screenshot (a banner pushed
+   # the buttons down and a pixel tap hit "Bought it", 2026-11-17). Refuses a missing or ambiguous label
+   # and any label that changes the account unless the step says so (--allow-destructive).
+   tap_label() { need_app || return 1; node "${CLAUDE_PLUGIN_ROOT}/skills/device-test/scripts/tap-label.js" "$@"; }
    shot() { need_app || return 1; adb exec-out screencap -p > "$1"; need_app || return 1; }
    ```
    A step that cannot show the app owned the screen reports no verdict:
@@ -576,6 +610,10 @@ For each OPEN item on the current app:
    step N failed, as `⏭ NOT RUN — depends on step N`. A `HUMAN:` step with
    nobody to hand the phone to is `⏭ NOT RUN — needs human`; a step that
    cannot exist on this platform is `⛔ N/A — <why, and where it can run>`.
+   **A step blocked by another ISSUE (a feature that does not exist yet) also
+   gets GitHub's "blocked by" link on the test issue**, added in the same
+   turn (`standards/workflows.md` → "Blocked work has a GitHub dependency"),
+   so the trail is listable and the blocker shows what waits on it.
 
    Record the outcomes as a per-step table in a comment on the test, not as
    one word for the whole item. A step nobody ran must read as *not run* —
@@ -609,12 +647,13 @@ For each OPEN item on the current app:
    not a pass; the issue stays open with the unticked boxes saying what is
    left) → close it as completed:
    ```bash
-   gh issue close <n> -R Tessellate-Studio/<repo> --reason completed \
-     --comment "<what ran, on which build, and what you saw>"
+   gh api repos/Tessellate-Studio/<repo>/issues/<n>/comments -f body="<what ran, on which build, and what you saw>"
+   gh api -X PATCH repos/Tessellate-Studio/<repo>/issues/<n> -f state=closed -f state_reason=completed
    ```
    Nothing to minimize: a closed issue is already out of the default view,
    which is what the minimize dance existed to fake.
-3. **Fail** (any step ❌, whatever the others did) → capture what was seen
+3. **Fail** (any step ❌, whatever the others did; a bug seen once is re-tried
+   before it counts, `workflows.md` → "A drain prepares its data", item 6) → capture what was seen
    (screenshot/logcat; the user's words for a `HUMAN:` step), file it where
    the app's rules say — regression-log row via PR, or a GitHub issue — and
    **label the test `failed`, leaving it OPEN**, with a comment linking the
@@ -628,7 +667,7 @@ For each OPEN item on the current app:
    next". The `device-test` issue itself stays **outside** the P scheme — no
    P label on a test, ever; roadmap-pulse excludes that queue:
    ```bash
-   gh issue edit <n> -R Tessellate-Studio/<repo> --add-label failed
+   gh api repos/Tessellate-Studio/<repo>/issues/<n>/labels -f "labels[]=$(forge-label failed --repo <repo> 2>/dev/null || echo failed)"
    ```
    **A failure is open work, not a closed run.** The test is retired only when
    a later drain re-runs it after the fix lands and it passes — which is why
@@ -678,9 +717,10 @@ the `claimed` label; a test left open as `failed` or `needs-build` is still
 released — the claim is about who is on it now, not whether it is done.
 
 Do this even when the drain failed, stopped early, or found nothing. Releasing
-is the signal that the phone is free — nothing else is. The no-touch window
-only covers a session that *crashed*; a session that finished and left a claim
-standing has told everyone else the device is busy. Then run `dtq` and confirm
+is the signal that the phone is free — nothing else is. No timeout frees the
+phone short of the work claim's seven days; a session that finished and left
+a claim standing has told everyone else the device is busy until someone
+takes it with `--force`. Then run `dtq` and confirm
 Devices reads `free`.
 
 One table: item · app · verdict (✅ code-verified, no device — with the evidence
@@ -689,6 +729,10 @@ confirmed / ❌ → filed link + chip `task_id` (or "chip re-spawned", or how
 many drains it has been open) / 🔧 needs build → what would unblock it / 🙋
 needs-human → the specific `HUMAN:` steps waiting). Identify each test by its
 issue number (`alate#712`) so the user can jump straight to it.
+**Drain failures go in their own list, above the table's other rows:** every
+item left open because the drain could not build its seed (what it tried, what
+it did not try) and every agent-runnable item open over 7 days. These are the
+drain's failures, not the owner's to-do.
 Then, per the user's communication style: what they need to do (installs,
 promotions), what got filed for follow-up sessions. If any test was missing
 body fields or stacked two tests in one body, say what you REPAIRED (Step 0.3)

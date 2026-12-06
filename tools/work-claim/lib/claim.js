@@ -161,6 +161,15 @@ const PROTOCOL = createClaimProtocol({
       render: o => o.device || null,
     },
     {
+      // Who a `wip claim --force` took the phone from. The ONLY thing that
+      // retires a live claim on ANOTHER test: silence no longer frees a phone
+      // (forge#233), so a takeover must be an act on the record, not a gap in
+      // someone's touches. Omitted on every claim that took nothing.
+      name: 'Took over',
+      from: 'tookOver',
+      render: o => o.tookOver || null,
+    },
+    {
       name: 'Docs',
       from: 'docsRaw',
       render: o => {
@@ -332,25 +341,144 @@ function claimDetails(claim) {
   ].filter(row => row[1]);
 }
 
-/** Every gh call is bounded. Promise.race does NOT cancel the loser, so
- *  without this a timed-out board leaves gh children running after the caller
- *  has exited — on a SessionStart hook that is one orphan per slow start. */
-const GH_TIMEOUT_MS = 10_000;
+/**
+ * Every gh call is bounded, and the bound is decided once per PROCESS, by its
+ * entry point, not per call: the same library code runs under a hook and
+ * under a CLI. A CLI has a person waiting and gets CLI_GH_TIMEOUT_MS (the
+ * default). A hook calls setGhBudget(HOOK_GH_TIMEOUT_MS) at start-up: its
+ * harness kills it at its own deadline, and Promise.race does NOT cancel the
+ * loser, so an unbounded gh would outlive the hook as an orphan.
+ *
+ * Why the CLI is the default: every gh call used to run on the 10 s hook
+ * budget, so a slow network killed `dtq enqueue` (alate, 2026-11-23, when
+ * `gh api rate_limit` alone took 10 s) and `wip`, `dtq` and safe-merge were
+ * one slow day from the same failure.
+ */
+const HOOK_GH_TIMEOUT_MS = 10_000;
+const CLI_GH_TIMEOUT_MS = 45_000;
+let ghBudgetMs = CLI_GH_TIMEOUT_MS;
 
-async function gh(args) {
-  const { stdout } = await execFileAsync('gh', args, {
-    encoding: 'utf8',
-    maxBuffer: 20 * 1024 * 1024,
-    timeout: GH_TIMEOUT_MS,
-  });
-  return stdout;
+/** Called once by each hook entry point (hooks/*.mjs) before any gh call. */
+function setGhBudget(ms) {
+  ghBudgetMs = ms;
 }
 
-async function checkGhReady() {
+/** Node's message for a child killed by its timeout is "Command failed: gh …"
+ *  with no reason, which reads like a broken command (the 2026-11-23 session
+ *  blamed the `&` in the URL). Say it was a timeout. */
+function timedOut(args, ms, cause) {
+  return Object.assign(
+    new Error(
+      `gh timed out after ${Math.round(
+        ms / 1000
+      )} s (no answer from GitHub in time): gh ${args.join(' ')}`
+    ),
+    { code: 'GH_TIMEOUT', cause }
+  );
+}
+
+/**
+ * A failure worth asking again: GitHub's 5xx, a dropped connection, a DNS
+ * blip. NOT a timeout (the budget is already spent, and a hook retrying would
+ * outlive its deadline) and NOT a 4xx (asking again gets the same answer).
+ */
+const TRANSIENT =
+  /HTTP 5\d\d|\b50[0234]\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|connection reset|unexpected EOF|\bEOF\b|TLS handshake|i\/o timeout|no such host|could not resolve|secondary rate limit/i;
+
+function isTransient(error) {
+  if (!error || error.killed || error.code === 'ENOENT') {
+    return false;
+  }
+  return TRANSIENT.test(`${error.message || ''}\n${error.stderr || ''}`);
+}
+
+/**
+ * Only a READ is safe to send twice. `gh api` turns into a POST as soon as a
+ * field is passed, and a POST that GitHub applied before the 502 came back
+ * would post a second claim comment.
+ */
+function isRead(args) {
+  if (args[0] !== 'api') {
+    return false;
+  }
+  const flag = args.findIndex(a => a === '--method' || a === '-X');
+  const method = flag >= 0 ? String(args[flag + 1] || '') : 'GET';
+  if (method.toUpperCase() !== 'GET') {
+    return false;
+  }
+  return !args.some(a =>
+    ['-f', '-F', '--field', '--raw-field', '--input'].includes(a)
+  );
+}
+
+/** Retries after the first try, for a read on the CLI budget. */
+const GH_RETRIES = 2;
+const GH_RETRY_DELAY_MS = 750;
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Run `gh` with an argument list — execFile, no shell, so `?` and `&` in a
+ * URL reach gh byte for byte on Windows, Git Bash and POSIX alike. `run` and
+ * `delayMs` are for tests.
+ *
+ * A transient failure on a read is retried (forge#215: on 2026-11-23 a board
+ * read failed while a direct `gh api` of the same URL worked, and the board
+ * then read as "nobody on the phone"). Hooks get no retries: they run on a
+ * hard deadline, and a retry is how a gh child outlives the hook.
+ */
+async function gh(
+  args,
+  {
+    timeoutMs = ghBudgetMs,
+    run = execFileAsync,
+    retries = ghBudgetMs > HOOK_GH_TIMEOUT_MS ? GH_RETRIES : 0,
+    delayMs = GH_RETRY_DELAY_MS,
+  } = {}
+) {
+  const attempts = isRead(args) ? retries + 1 : 1;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const { stdout } = await run('gh', args, {
+        encoding: 'utf8',
+        maxBuffer: 20 * 1024 * 1024,
+        timeout: timeoutMs,
+      });
+      return stdout;
+    } catch (error) {
+      if (error && error.killed) {
+        throw timedOut(args, timeoutMs, error);
+      }
+      if (attempt < attempts && isTransient(error)) {
+        await pause(delayMs * attempt);
+        continue;
+      }
+      if (attempt > 1 && error && typeof error.message === 'string') {
+        error.message = `${error.message} (after ${attempt} tries)`;
+      }
+      throw error;
+    }
+  }
+}
+
+/**
+ * Can `gh` reach the API? Asked by making a call, not by `gh auth status`.
+ *
+ * `gh auth status` checks the token against gh's own store. Cloud sessions
+ * hand gh a placeholder `GH_TOKEN` that the proxy swaps on the wire: API calls
+ * work, `auth status` exits 1, and every board, scan and sweep refused to run
+ * (forge#202). `rate_limit` needs no scope and counts against no quota.
+ */
+async function checkGhReady(run = execFileAsync, ghOpts = {}) {
   try {
-    await execFileAsync('gh', ['auth', 'status'], { encoding: 'utf8' });
+    // Through gh(), so the readiness probe gets the same retry as every
+    // other read — one blip here used to refuse the whole board.
+    await gh(['api', 'rate_limit'], { run, ...ghOpts });
     return { ok: true };
   } catch (error) {
+    if (error.code === 'GH_TIMEOUT') {
+      return { ok: false, message: error.message };
+    }
     if (error.code === 'ENOENT') {
       return {
         ok: false,
@@ -360,7 +488,8 @@ async function checkGhReady() {
     }
     return {
       ok: false,
-      message: 'gh CLI is not authenticated. Run `gh auth login` first.',
+      message:
+        'gh cannot reach the GitHub API (not logged in, or no network). Run `gh auth login`.',
     };
   }
 }
@@ -583,6 +712,57 @@ function failedRepos(results) {
     .map(r => ({ key: r.key, repo: r.repo, error: r.error }));
 }
 
+/**
+ * Everything a board could NOT read: whole repos, and claimed items whose
+ * comments failed. An item in the second group carries the `claimed` label,
+ * so somebody holds it — and before forge#215 it was dropped from the board
+ * without a word, which is the device lock failing open one level down.
+ */
+function unreadable(results) {
+  const items = [];
+  (results || []).forEach(r => {
+    if (!r || r.error) {
+      return;
+    }
+    (r.items || []).forEach(item => {
+      if (item.error) {
+        items.push({
+          key: r.key,
+          repo: r.repo,
+          number: item.number,
+          url: item.url,
+          error: item.error,
+        });
+      }
+    });
+  });
+  return { repos: failedRepos(results), items };
+}
+
+/** One paragraph saying the board is incomplete, or null when it is not. */
+function incompleteMessage(results) {
+  const { repos, items } = unreadable(results);
+  if (repos.length === 0 && items.length === 0) {
+    return null;
+  }
+  const parts = [];
+  if (repos.length) {
+    parts.push(`${repos.length} repo(s) (${repos.map(r => r.key).join(', ')})`);
+  }
+  if (items.length) {
+    parts.push(
+      `${items.length} claimed item(s) (${items
+        .map(i => `${i.key}#${i.number}`)
+        .join(', ')})`
+    );
+  }
+  return (
+    `BOARD INCOMPLETE: could not read ${parts.join(' and ')}. ` +
+    'A claim missing from this board is UNKNOWN, not free: it may be the one ' +
+    'holding the phone. Re-run before taking any device or item.'
+  );
+}
+
 /** Every item whose label outlived its claim, flattened across repos.
  *  Silently skips errored repos — pair it with failedRepos(). */
 function leakedItems(results) {
@@ -623,6 +803,9 @@ module.exports = {
   describeClaim,
   claimDetails,
   gh,
+  setGhBudget,
+  HOOK_GH_TIMEOUT_MS,
+  CLI_GH_TIMEOUT_MS,
   mapWithLimit,
   checkGhReady,
   fetchRepoClaims,
@@ -630,4 +813,8 @@ module.exports = {
   isLeaked,
   leakedItems,
   failedRepos,
+  unreadable,
+  incompleteMessage,
+  isTransient,
+  isRead,
 };

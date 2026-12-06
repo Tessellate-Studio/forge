@@ -37,6 +37,6 @@ Dependabot quick-fix.
 
 ```
 npm audit
-gh api repos/<owner>/<repo>/dependabot/alerts --paginate \
+gh api "repos/<owner>/<repo>/dependabot/alerts?per_page=100" --paginate \
   -q '.[] | select(.state=="open") | [.security_advisory.severity, .dependency.package.name] | @tsv'
 ```

@@ -78,9 +78,9 @@ For each app in scope:
 
 1. **List open Dependabot-authored PRs, and open Dependabot alerts in the same call.**
    ```bash
-   gh pr list -R <owner/repo> --author "app/dependabot" --state open \
-     --json number,title,createdAt,labels
-   gh api repos/<owner/repo>/dependabot/alerts --paginate \
+   gh api --paginate "repos/<owner/repo>/pulls?state=open&per_page=100" \
+     --jq '.[] | select(.user.login == "dependabot[bot]") | {number, title, created_at, labels: [.labels[].name]}'
+   gh api "repos/<owner/repo>/dependabot/alerts?per_page=100" --paginate \
      -q '.[] | select(.state=="open") | .dependency.package.name'
    ```
    The alert list is what Step 2 below uses to tell a security-driven bump
@@ -129,19 +129,19 @@ For each app in scope:
    itself; the test suite is what actually verifies it.)
 4. **Merge confirmed-safe candidates** through the sanctioned merge route (see
    Step 2a below) — `checks-gate` then merge, or `safe-merge` — never a bare
-   `gh pr merge`.
+   `gh pr merge`. <!-- porcelain-ok: prohibition -->
 5. **Close non-necessary PRs** — the default for a major or a broken bump with
    no open alert behind it, per Step 2. Comment before closing, every time —
    a silent close is indistinguishable from GitHub losing the PR:
    ```bash
-   gh pr comment <n> -R <owner/repo> --body "Closing — not a security necessity. \
+   gh api repos/<owner/repo>/issues/<n>/comments -f body="Closing — not a security necessity. \
    Checked \`gh api repos/<owner/repo>/dependabot/alerts\`: no open alert against \
    <package>. Routine version-update, not a security-driven one — security-sweep \
    closes those rather than holding them indefinitely (forge/standards/workflows.md \
    -> 'On hold'). If <package> picks up a real advisory later, a fresh PR gets \
    properly scoped triage. Reopen by hand if the upgrade is wanted for non-security \
    reasons."
-   gh pr close <n> -R <owner/repo>
+   gh api -X PATCH repos/<owner/repo>/pulls/<n> -f state=closed
    ```
    Don't worry about Dependabot re-opening an identical PR — if it does, this
    step closes it again on the next daily run with the same reasoning, which
@@ -250,7 +250,7 @@ the safe pass that would have taken the fix.
 ### 1b. Dependabot alerts
 
 ```bash
-gh api repos/<github-repo>/dependabot/alerts --paginate \
+gh api "repos/<github-repo>/dependabot/alerts?per_page=100" --paginate \
   -q '.[] | select(.state=="open") | {number, severity: .security_advisory.severity, package: .dependency.package.name, ecosystem: .dependency.package.ecosystem, scope: .dependency.scope, summary: .security_advisory.summary}'
 ```
 
@@ -382,7 +382,7 @@ These are safe to fix automatically:
      `needs-input`, and name the failed condition in the summary · `11`
      merged but the log row failed — add it by hand. Gate on its own exit
      status, never through a pipe. **Never `--auto`, and never a bare
-     `gh pr merge`**: this runs unattended, and an unreviewed dependency bump
+     `gh pr merge`**: this runs unattended, and an unreviewed dependency bump <!-- porcelain-ok: prohibition -->
      is how alate#203 took `/api/ai` down. (Routed here 2026-09-10, forge#86 —
      it used to merge on the gated watch, which waited for CI but skipped the
      cooldown, the device check and the ledger.) See
@@ -416,9 +416,12 @@ These can't be auto-fixed safely:
    them by that label (`${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Work
    items are GitHub issues"). An issue filed with no P label reads as
    untriaged in every weekly lint. Before creating, list the repo's open
-   issues (`gh issue list -R <repo> --state open -L 1000 --json number,title`)
+   issues (`gh api -X GET --paginate repos/<repo>/issues -f state=open -f per_page=100 --jq '.[] | select(.pull_request | not) | {number, title}'`)
    and comment on a matching one instead of filing a second. Never use the
    search API for this check, because its index lags by minutes.
+   File it with `wi new` (it lists first, and requires the P label and, in
+   alate and loom, the area): a raw create without them is refused
+   (`standards/workflows.md` → "Filing an issue").
 2. Send a push notification if severity is HIGH or CRITICAL:
    `"Security: <severity> vuln in <package> (<repo>) requires major upgrade. Issue filed — <1-2 sentence what's at risk>."`
 
@@ -536,9 +539,11 @@ the sweep. `safe-merge` accepts a lockfile + `docs/` diff (badige#117).
   something moved (a verdict expired, an alert cleared, a new advisory). If
   nothing changed, no entry and no PR — silence is correct. When an entry *is*
   warranted with no fix PR, open one docs-only PR and merge it in the same run
-  through `apps/alate/scripts/merge-on-green.sh <pr> --squash` run from that
-  repo's checkout. Do not leave it open for a later run.
-- Before finishing, `gh pr list --search "security-sweep in:head" --state open`
+  through forge-merge, `node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/repo> --pr <pr>`
+  (squash by default), run from an up-to-date, clean `master` checkout of that
+  repo (alate retired its `merge-on-green.sh` on 2026-12-03, alate#2175).
+  Do not leave it open for a later run.
+- Before finishing, `gh api --paginate "repos/<owner/repo>/pulls?state=open&per_page=100" --jq '.[] | select(.head.ref | test("security-sweep")) | .number'`
   must show nothing this sweep opened.
 
 Update each with dated entries:
@@ -622,7 +627,8 @@ checkout survives, and so does its now-dangling remote-tracking ref.
 the branch being "old":
 
 ```bash
-gh pr list -R Tessellate-Studio/<repo> --head <branch> --state all -q '.[0].state'
+gh api "repos/Tessellate-Studio/<repo>/pulls?state=all&head=Tessellate-Studio:<branch>" \
+  --jq '.[0] | if .merged_at then "MERGED" else (.state | ascii_upcase) end'
 ```
 
 Only when that prints `MERGED`:
@@ -658,7 +664,7 @@ origin/master` pins the branch to whatever `origin/master` was _at that
 > loom commit on a branch created from a two-day-old base while the real work
 > sat on local `main`. Before opening the PR, confirm the branch actually
 > contains your commit (`git log --oneline -1 <branch>`) and that the PR's file
-> list matches what you intended (`gh pr view <n> --json files`). If the base
+> list matches what you intended (`gh api --paginate "repos/<owner/repo>/pulls/<n>/files?per_page=100" --jq '.[].filename'`). If the base
 > drifted, fast-forward the branch onto your commit rather than force-resetting
 > it.
 
@@ -674,7 +680,7 @@ origin/master` pins the branch to whatever `origin/master` was _at that
 - Verify "no patch exists" with `npm view <pkg> version` before ever writing it down
 - Count distinct advisories (objects in `via`), not npm's headline number
 - The disposition log is mandatory — it's the audit trail. Use each app's existing file
-- Every auto-merge goes through safe-merge, which writes the auto-ship log row — on exit `11`, add the row by hand
+- Every auto-merge goes through safe-merge, which writes the auto-ship log row — on exit `1`, read the PR's state before retrying (the merge may have landed); on exit `11`, add the row by hand
 - When in doubt about classification, route to 2b (tracked issue) — false negatives are worse than false positives
 - Clean up every branch this sweep created (Step 6) — and NEVER `git branch -D` one without first confirming its PR reads `MERGED`
 - Restore each checkout to the branch you found it on when the sweep finishes

@@ -3,7 +3,7 @@
 // merge you were asked for:
 //
 //   node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> \
-//     && gh pr merge <n> -R <owner/name> --squash
+//     && gh api -X PUT repos/<owner/name>/pulls/<n>/merge -f merge_method=squash
 //
 // It replaces `gh pr checks <n> --watch >/dev/null &&`, whose exit code also
 // reads a network blip or not-yet-registered checks as red — lib/gate.js has
@@ -21,17 +21,15 @@
 'use strict';
 
 const { spawn } = require('child_process');
-const { repoHasCi, waitForChecks, RESULT } = require('./lib/gate');
+const {
+  readChecks,
+  repoHasCi,
+  waitForChecks,
+  RESULT,
+  EXIT,
+} = require('./lib/gate');
+const rest = require('../github-rest/lib/rest');
 const { STATE: BUMP, checkPrBump } = require('../plugin-version/lib/remote');
-
-const EXIT = {
-  GREEN: 0,
-  INTERNAL: 1,
-  USAGE: 2,
-  RED: 10,
-  NO_CHECKS: 11,
-  TIMED_OUT: 12,
-};
 
 const DEFAULTS = {
   poll: 20,
@@ -44,6 +42,8 @@ const USAGE = `checks-gate — exit 0 only when a PR's checks are green (or its 
 
   --repo              <owner/name>  required
   --pr                <number>      required
+  --sha               <40 hex>      read the checks of this commit, not the
+                                    PR's head ref (forge-merge pins its merge)
   --poll              <seconds>     between reads            (default ${DEFAULTS.poll})
   --register-timeout  <seconds>     for any check to start   (default ${DEFAULTS.registerTimeout})
   --timeout           <seconds>     for all checks to finish (default ${DEFAULTS.timeout})
@@ -75,9 +75,6 @@ function gh(args) {
   });
 }
 
-const readChecks = (repo, pr) =>
-  gh(['pr', 'checks', pr, '-R', repo, '--json', 'name,bucket']);
-
 /**
  * One `gh api` list read: the names, [] when GitHub says 404 (nothing there),
  * or null when the read failed any other way — repoHasCi treats null as CI.
@@ -93,27 +90,18 @@ async function apiList(path, jq) {
   return /HTTP 404/.test(read.stderr) ? [] : null;
 }
 
-/** Whether the PR's repo has any CI: workflows at its head, or required checks on its base. */
-async function readRepoHasCi(repo, pr) {
-  const view = await gh([
-    'pr',
-    'view',
-    pr,
-    '-R',
-    repo,
-    '--json',
-    'headRefOid,baseRefName',
-  ]);
+/** Whether the PR's repo has any CI: workflows at its head (or at `sha`), or required checks on its base. */
+async function readRepoHasCi(repo, pr, sha) {
   let head;
   try {
-    head = JSON.parse(view.stdout);
+    head = await rest.prView(rest.throwing(gh), repo, pr);
   } catch {
     return true;
   }
   const branch = encodeURIComponent(head.baseRefName);
   const [workflowFiles, classic, rulesets] = await Promise.all([
     apiList(
-      `repos/${repo}/contents/.github/workflows?ref=${head.headRefOid}`,
+      `repos/${repo}/contents/.github/workflows?ref=${sha || head.headRefOid}`,
       '.[].name'
     ),
     apiList(
@@ -219,6 +207,12 @@ async function main() {
     );
     return EXIT.USAGE;
   }
+  if (options.sha !== undefined && !/^[0-9a-f]{40}$/.test(options.sha)) {
+    process.stderr.write(
+      `--sha must be a full 40-character commit id\n\n${USAGE}\n`
+    );
+    return EXIT.USAGE;
+  }
   const { seconds, invalid } = parseSeconds(options);
   if (invalid) {
     process.stderr.write(
@@ -228,10 +222,10 @@ async function main() {
   }
 
   const label = `${options.repo}#${options.pr}`;
-  const hasCi = await readRepoHasCi(options.repo, options.pr);
+  const hasCi = await readRepoHasCi(options.repo, options.pr, options.sha);
   announce(label, seconds, hasCi);
   const outcome = await waitForChecks({
-    read: () => readChecks(options.repo, options.pr),
+    read: () => readChecks(gh, options.repo, options.pr, options.sha),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
     pollMs: seconds.poll * 1000,

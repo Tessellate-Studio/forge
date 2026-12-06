@@ -42,16 +42,18 @@ when not.
 
 ### (a) PR open, checks green or pending — merge not armed
 
-- **Verify:** `gh pr view <n> -R <owner>/<repo> --json state,isDraft,mergeable,autoMergeRequest,statusCheckRollup`
+- **Verify:** `gh api repos/<owner>/<repo>/pulls/<n> --jq '{state, merged, draft, mergeable_state, auto_merge}'`,
+  and the checks with `node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner>/<repo> --pr <n>`
 - **Auto-act:** follow `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` →
-  "Merge on green" exactly. Always the gated merge:
-  `node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner>/<repo> --pr <n> && gh pr merge <n> -R <owner>/<repo> --squash`
-  — never through a pipe. A `RESULT: NO CHECKS` or `TIMED OUT` is not red:
+  "Merge on green" exactly: always the gated merge that section gives (`forge-merge`:
+  `node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner>/<repo> --pr <n>`, from the repo's checkout), never through a pipe. A `RESULT: NO CHECKS` or `TIMED OUT` is not red:
   escalate it with that line, don't report a CI failure. **Never `--auto`**: `hooks/merge-gate.mjs` denies it, and the
   branch-protection probe that used to select between them is pointless — no
   repo in this org has required checks, so `--auto` could never wait. A draft
   PR whose work the transcript shows finished: mark ready first
-  (`gh pr ready <n>`).
+  (REST has no ready-for-review call: in a cloud session
+  `gh api -X POST repos/<owner>/<repo>/pulls/<n>/ccr/ready_for_review`; on the
+  laptop `gh pr ready <n>`). <!-- porcelain-ok: laptop -->
 - **Escalate when:** a merge-on-green carve-out applies
   (`${CLAUDE_PLUGIN_ROOT}/standards/anti-patterns.md` → "Merge on green by
   default"): outward-facing, hard-to-reverse, needs judgment CI can't give, or
@@ -59,7 +61,7 @@ when not.
 
 ### (b) PR with failing checks
 
-- **Verify:** `gh pr checks <n> -R <owner>/<repo>`; failing log via
+- **Verify:** `gh api "repos/<owner>/<repo>/commits/refs/pull/<n>/head/check-runs?per_page=100" --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'`; failing log via
   `gh run view <run-id> --log-failed`.
 - **Auto-act:** diagnose from the log plus source; fix on the PR branch; push.
   Then merge — and merge ONLY — through the confidence command, which refuses
@@ -86,12 +88,14 @@ when not.
 ### (c) Issue a merged PR should have closed but didn't
 
 - **Verify:** for each issue this session's work addressed:
-  `gh issue view <n> -R <owner>/<repo> --json state` and
-  `gh pr view <pr> -R <owner>/<repo> --json state,body`. Merged PR + open
+  `gh api repos/<owner>/<repo>/issues/<n> --jq .state` and
+  `gh api repos/<owner>/<repo>/pulls/<pr> --jq '{merged, body}'`. Merged PR + open
   issue + no `Fixes/Closes/Resolves #<n>` in the body = the missing-keyword
   failure (`${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Status update on
   completion").
-- **Auto-act:** `gh issue close <n> -R <owner>/<repo> --comment "Fixed by #<pr> (merged <sha>). PR body lacked a closing keyword, so auto-close didn't fire."`
+- **Auto-act:** comment, then close:
+  `gh api repos/<owner>/<repo>/issues/<n>/comments -f body="Fixed by #<pr> (merged <sha>). PR body lacked a closing keyword, so auto-close didn't fire."`
+  then `gh api -X PATCH repos/<owner>/<repo>/issues/<n> -f state=closed -f state_reason=completed`
 - **Escalate when:** the PR only partially addressed the issue → comment
   linking the PR, leave it open, manual row.
 
@@ -99,7 +103,7 @@ when not.
 
 - **Verify:** `git worktree list` and `git branch --list` in each session
   checkout; for every branch this session created, the security-sweep Step 6b
-  precondition: `gh pr list -R <owner>/<repo> --head <branch> --state all --json state -q '.[0].state'`
+  precondition: `gh api "repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>" --jq '.[0] | if .merged_at then "MERGED" else (.state | ascii_upcase) end'`
   must print `MERGED`.
 - **Auto-act:** MERGED only → `git remote prune origin` then
   `git branch -D <branch>` (`-D` is expected under squash merge). Worktrees per
@@ -116,8 +120,10 @@ when not.
   (without `--paginate` the newest tests are the ones dropped) — and read each
   body's fields (`${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Device-test
   queue"). Is the **Verifies** PR merged? Is **Delivery** satisfied (OTA
-  published, build exists)?
-- **Auto-act:** PR unmerged → route it through (b)/(a) first, then correct the
+  published, build exists)? Does a test whose steps need app state have a
+  **Seed:** field (`workflows.md` → "A drain prepares its data")?
+- **Auto-act:** a test enqueued this session with no `**Seed:**` field gets one
+  now, while the context is warm (field edit, same rule below). PR unmerged → route it through (b)/(a) first, then correct the
   SHA in the test body's `**Verifies:**` line to the merged one. Field edits
   only — never close, relabel or delete a test; verdicts belong to the
   device-test skill. If the correction needs explaining, add an ordinary
@@ -210,7 +216,7 @@ click through to learn what to do. Clean session → the single line
 - NEVER discard dirty working-tree state or unpushed commits — report with the
   file list. It may be another live session's work.
 - NEVER `git branch -D` or `git worktree remove` without
-  `gh pr list --head <branch> --state all` printing `MERGED` first.
+  the Step (d) branch check printing `MERGED` first.
 - NEVER merge past a carve-out: outward-facing, hard-to-reverse,
   needs-human-judgment, or an explicit user hold stays open.
 - NEVER merge a pushed fix except through the confidence command, and never

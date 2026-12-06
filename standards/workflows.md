@@ -23,8 +23,8 @@ process is a defect, whatever else shipped.
 | Tier | Process | Home |
 |---|---|---|
 | **Critical** | OWASP / security triage | `security-triage.md` |
-| **Critical** | Everything through a PR; nothing committed to `master` | "Draft first, then merge on green" |
-| **Critical** | PRs open as draft; the owner promotes and merges | same |
+| **Critical** | Everything through a PR; nothing committed to `master` | "Finished PRs go ready and merge on green" |
+| **Critical** | The agent marks a finished PR ready, merges it on green and fixes red itself | same |
 | **Critical** | A merge is confirmed by the PR's state, never an exit code | same |
 | **Critical** | Work claims and device claims (`wip`) | "Work claims", "Claiming the device" |
 | **Critical** | Failing test first; suite green before commit | `anti-patterns.md` |
@@ -32,6 +32,8 @@ process is a defect, whatever else shipped.
 | **Critical** | New labels, claim formats and queue conventions go through the existing registry | "One registry for process artifacts", below |
 | **Critical** | Device-test enqueue for anything only a phone can verify | "Device-test queue" |
 | **Critical** | Read the regression log before a bug fix | app `memory/project_regression_log.md` |
+| **Critical** | Replace, prove, shadow, then remove: no part is swapped out before 3 clean shadow builds | "Replace, prove, shadow, then remove" |
+| **Critical** | Every subagent starts from forge: the repo rules, the standards and the skill for its work | "Subagents start from forge" |
 | Minor | `/simplify`, `/design-critique` | "Quality pass before commit" |
 | Minor | Adversarial review on a small diff (`/code-review` covers it) | same |
 | Minor | Closing-retro detail beyond the three questions | build-feature Step 7 |
@@ -51,13 +53,61 @@ artifact, **extend the one that exists — never build a parallel one.**
   description), and `tools/labels/bootstrap.js` creates them. Anything that
   tells someone to create or apply a label reads it from there
   (`labelSpec(name)`); `tools/labels/__tests__/registry.test.js` fails CI on a
-  `gh label create` / `--add-label` for a name the registry does not have, or
+  `gh label create` / `--add-label` (or their REST forms) for a name the registry does not have, or <!-- porcelain-ok: hook reads -->
   in a colour it does not use. No label other than a P label wears a P
   colour, so priority reads at a glance.
 - **Claims** are the 🚧 work claim. A new kind of ownership is a field on it
   (the device lock is `--device`, ADR-004), not a new claim format.
 - **Queues** are labelled issues with state in labels, per "Device-test
   queue". A new queue follows that shape.
+- **GitHub access from code** goes through `tools/github-rest/lib/rest.js`
+  ("GitHub from code: REST only", below). A tool that needs a new call adds
+  it there.
+
+### GitHub from code: REST only — [enforced]
+
+<!-- porcelain-ok-start: this section names the refused forms on purpose -->
+`gh pr …`, `gh issue …`, `gh label …`, `gh repo view`, `gh search` and
+`gh release list` go through GitHub's **GraphQL** API. A Claude Code cloud
+session refuses GraphQL (`HTTP 403: GitHub GraphQL is not available`), so a
+tool that runs one works on the laptop and fails in the cloud. `gh api` on a
+REST path works in both. *(forge#218, 2026-11-27: `dtq enqueue` died on
+`gh label list`, so alate#2148 was filed by hand; the merge scripts could not
+run, so alate#2147 was merged with a raw REST call.)* `gh auth status` fails
+in the cloud too: its token is a placeholder the proxy swaps on the wire, so
+readiness is a real call, `gh api rate_limit` (forge#202).
+
+- **Code** (hooks, tools, skill scripts, standards-cli): no porcelain.
+  `tools/github-rest/__tests__/porcelain-guard.test.js` fails CI on a
+  porcelain call anywhere in that code. A new GitHub call goes in
+  `tools/github-rest/lib/rest.js`, run through the caller's own `gh` runner;
+  older raw `gh api` calls (work-claim, safe-merge's ledger, checks-gate's CI
+  probe) are REST already and move there when next touched.
+- **Commands an agent types in a cloud session** use the REST form:
+
+| Porcelain (GraphQL) | REST (works everywhere) |
+|---|---|
+| `gh pr view N -R R --json …` | `gh api repos/R/pulls/N` |
+| `gh pr checks N -R R` | `node tools/checks-gate/cli.js --repo R --pr N` (or `gh api repos/R/commits/refs/pull/N/head/check-runs`) |
+| `gh pr merge N -R R --squash` | `gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash` |
+| `gh pr create …` | `gh api repos/R/pulls -f title=… -f head=… -f base=… -f body=… -F draft=true` |
+| `gh pr ready N` | `gh api -X POST repos/R/pulls/N/ccr/ready_for_review` (cloud route) |
+| `gh pr edit N --add-label device-unverified` · `gh issue edit` | `gh api -X POST repos/R/issues/N/labels -f 'labels[]=device-unverified'` |
+| `gh pr comment N` · `gh issue comment N` | `gh api repos/R/issues/N/comments -f body=…` |
+| `gh issue create …` | `gh api repos/R/issues -f title=… -f body=… -f 'labels[]=device-test'` |
+| `gh issue list -l device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open&per_page=100" --jq '.[] \| select(.pull_request \| not)'` |
+| `gh issue close N --reason …` | `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` |
+| `gh label list` · `create` · `edit` · `delete` | `gh api --paginate "repos/R/labels?per_page=100"` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
+
+<!-- porcelain-ok-end -->
+
+The text agents follow is REST too (forge#220): no skill, standard or
+reference gives a porcelain command to run.
+`tools/github-rest/__tests__/porcelain-docs.test.js` fails CI on one in a code
+block or a code span. A line that names one on purpose says so in an HTML
+comment, `<!-- porcelain-ok: <why> -->`, with one of five reasons:
+`prohibition`, `refused form`, `history`, `hook reads` (what a hook matches)
+or `laptop` (a form only the laptop can run).
 
 The litmus device lock (retired 2026-09-25) is the example: a second claim
 format in a second place, doing a job the existing claim did with one field.
@@ -135,7 +185,7 @@ branch name the PR was opened from:
 git fetch origin --quiet
 for b in $(git for-each-ref --format='%(refname:short)' 'refs/heads/done/**'); do
   sha=$(git rev-parse --short "$b")
-  pr=$(gh pr list --state merged --head "${b#done/}" --json number --jq '.[0].number')
+  pr=$(gh api "repos/{owner}/{repo}/pulls?state=closed&head={owner}:${b#done/}" --jq '[.[] | select(.merged_at)][0].number // empty')
   if [ -n "$pr" ]; then
     echo "MERGED as #$pr   $sha  $b"
   else
@@ -177,32 +227,56 @@ pruning marker can't exist. What actually generated a contradiction at every
 merge was pairing a mandatory rename with auto-delete, and naming the repo
 setting as the deciding input removes it.
 
-## Draft first, then merge on green — the owner decides when a PR is ready
+## Finished PRs go ready and merge on green — no human in the loop
 
-**Open PRs as DRAFT.** Get CI green on the draft and hand it back; the draft
-is where work continues until the owner is ready to test it and take a real
-look. **Promoting a draft to ready is the owner's call, never the agent's.**
-Once the owner marks it ready or says "merge", merge as soon as CI is green,
-through the gated routes below, without asking again. (Owner decision
-2026-09-11, confirmed 2026-09-18, reversing the 2026-08-19 "open ready, merge
-without being told" directive. The reason: the owner wants a real look before
-anything lands, and merge-on-green skipped it.)
+**A PR may sit as a draft while the work is still moving** (the cheap CI gates
+run on a draft). **When the work is finished** (tests green, quality pass done,
+any owed device test enqueued), **the agent marks it ready and merges it on
+green itself**, through `forge-merge` below. Nobody is asked, and the turn does
+not end on "ready for your look".
 
-"Draft, CI green, handed back" IS an end state. Say it plainly and name the
-PR. Don't ask "should I merge?" on every turn: the owner will say when. Keep
-a waiting draft current (see [`anti-patterns.md` → "Draft first"](./anti-patterns.md)).
+**When it goes red, the agent fixes it, without asking.** Read the failing
+check (`gh run view <id> --log-failed`), fix the cause on the same branch,
+push, and run `forge-merge` again. A red that is not the PR's fault (a runner
+or network blip) gets `gh run rerun <id> --failed`, not a code change. Behind
+or conflicting with the base: merge the base in, resolve, push, run again.
+Stop after **three fix rounds on the same failure** and report it with the
+failing log line: that is a stuck PR, not a question.
 
-**Automated sources are unchanged for now.** crash-monitor, status-check,
+(Owner decision 2026-12-05, reversing the 2026-09-11 "PRs open as draft;
+promoting is the owner's call" rule. The reason: build-feature always reached
+a step that waited on a human, so work only moved when the owner pressed
+enter. The look now happens on the merged result and in the device-test
+queue.)
+
+**Held for a human, and only these** (a held PR stays a **draft**, with the
+reason in the report; draft now means "held on purpose", which is why
+`forge-merge` still refuses one):
+
+- **`decision` and `manual run list` PRs**: the owner's merge IS the answer
+  (see "Closing, and linking decisions" and "Manual steps are PRs" below).
+- **Outward-facing or hard-to-reverse changes** the owner hasn't named (a
+  public API, a destructive migration, a published page), or anything the
+  owner asked to hold: [`anti-patterns.md` → "Merge on green by default"](./anti-patterns.md).
+- **A repo's own hold rule**, stated in its CLAUDE.md (e.g. alate holds PRs
+  touching `.github/workflows/` or `CODEOWNERS` for an adversarial read and
+  the owner's ready click).
+
+An open device test that still verifies the PR is not a hold to report:
+`forge-merge` refuses it on its own and the queue drains it. Keep a held draft
+current with the base (merge it in, CI green) so it is mergeable the moment
+the owner says yes.
+
+**Automated sources are unchanged.** crash-monitor, status-check,
 security-sweep and roadmap-pulse still merge through `safe-merge` under
-their own confidence gates. Whether they should also stop at draft is an open
-owner question, not decided here.
+their own confidence gates.
 
 **Merge through a route that cannot merge before CI is green.** There are
 exactly two, and the `[enforced]` hook below refuses everything else:
 
 ```bash
-# A merge you were asked for:
-node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner/name> --pr <n> && gh pr merge <n> -R <owner/name> --squash
+# A merge you were asked for: forge-merge (below), from the repo's checkout.
+node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
 
 # An automated merge (crash-monitor, status-check, security-sweep, roadmap-pulse).
 # safe-merge does NOT wait: it reads CI once, and a check still running refuses
@@ -217,7 +291,33 @@ node "${CLAUDE_PLUGIN_ROOT}/tools/safe-merge/cli.js" --repo <owner/name> --pr <n
 # persistence and migration paths to a human (forge#87).
 ```
 
-**`gh pr merge --auto` is banned outright**, and this paragraph used to
+**`forge-merge` (forge#222) is the one command for a merge you were asked
+for, in every repo.** Run it from the repo's checkout:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/tools/merge/cli.js" --repo <owner/name> --pr <n>
+```
+
+In order, it: refuses a draft (a draft is held on purpose; mark a finished
+PR ready first: `gh pr ready <n>` on the laptop, `gh api -X POST repos/<owner>/<repo>/pulls/<n>/ccr/ready_for_review` in a cloud session); waits <!-- porcelain-ok: laptop -->
+for CI through checks-gate, on the exact head commit it will merge; asks the
+device-test queue (the hook cannot see a merge made inside a script, so the
+script asks); runs the repo's own pre-merge checks from `.forge/merge.json`
+**as the base branch has it**, so a PR cannot drop its own checks
+(`{"preMerge": [{"name": "...", "run": ["node", "scripts/x.mjs", "{pr}"]}]}`,
+no shell, `{pr}` is the PR number and `{sha}` the head commit; any non-zero
+exit refuses; the checks run from the checkout, so it must match the
+base exactly, or the run stops before the CI wait);
+refuses a PR GitHub calls conflicting, and waits a little while GitHub is still working that out (`UNKNOWN` if it never answers; forge#229); merges by REST pinned to that head; and reads the PR's state back. It prints
+one `RESULT:` line: exit 0 `MERGED` · 10 checks red · 11 no checks ·
+12 timed out · 13 `REFUSED` · 14 `CLOSED` · 1 `UNKNOWN`. `--dry-run` runs every gate and stops before
+the merge call (`RESULT: WOULD MERGE — <sha>`, exit 0): the shadow run next to
+the route it replaces. Per-repo merge
+scripts are retired through it: shadow 3 merges, then remove. alate's
+`merge-on-green.sh` was the first (3 clean pairs on forge 0.30.0, alate#2175,
+2026-12-03).
+
+**`gh pr merge --auto` is banned outright**, and this paragraph used to <!-- porcelain-ok: prohibition -->
 recommend it — "arm it at PR-open, don't babysit it". That advice was wrong and
 shipped unverified merges for months. GitHub's auto-merge blocks only on
 REQUIRED status checks; no repo in this org has any (the private ones cannot,
@@ -228,15 +328,17 @@ queued. `hooks/merge-gate.mjs` now denies the flag, so the old advice is not
 merely stale — it is unrunnable.
 
 **Gate the merge on the check command's OWN exit status — never through a
-pipe.** `gh pr checks N --watch | tail` reports tail's exit code, not the
+pipe.** `gh pr checks N --watch | tail` reports tail's exit code, not the <!-- porcelain-ok: history -->
 checks', so `&& gh pr merge` fires even when a check failed. Same trap:
 `npm audit | tail; echo $?`. Correct shape:
-`node …/checks-gate/cli.js --repo R --pr N && gh pr merge N --squash`. (Precedent:
+`node …/checks-gate/cli.js --repo R --pr N && gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash`
+(the REST merge: `gh pr merge` fails in a cloud session, "GitHub from code: <!-- porcelain-ok: refused form -->
+REST only"). (Precedent:
 2026-07-25, forge PR #22 merged past a red Security Scan exactly this way.)
 
-**Gate on `checks-gate`, not on `gh pr checks --watch`.** `--watch`'s exit code
+**Gate on `checks-gate`, not on `gh pr checks --watch`.** `--watch`'s exit code <!-- porcelain-ok: history -->
 is non-zero for more than a failed check, so it reads as red when nothing
-failed. alate, 2026-09-09/10: alate#752 ran seconds after `gh pr create`, and
+failed. alate, 2026-09-09/10: alate#752 ran seconds after `gh pr create`, and <!-- porcelain-ok: history -->
 `--watch` failed at once on "no checks reported"; alate#791 had seven checks
 green and `mobile` pending when `--watch` exited on `net/http: TLS handshake
 timeout`. Both failed closed, but each stalled a ship chain and read as a real
@@ -259,7 +361,7 @@ stays a human call.
 **[enforced] A hook refuses an ungated merge — this is no longer only prose.**
 `hooks/merge-gate.mjs` runs on `PreToolUse` for `Bash` and `PowerShell` and
 denies the tool call outright unless the command is one of the two sanctioned
-routes: the `safe-merge` CLI, or `checks-gate` (or a `gh pr checks … --watch`)
+routes: the `safe-merge` CLI, or `checks-gate` (or a `gh pr checks … --watch`) <!-- porcelain-ok: hook reads -->
 gated to the merge by a single `&&` with its own exit status intact. It also refuses `--auto` and
 `--admin` unconditionally, and refuses `;` / `||` sequencing, which does not
 gate at all (`||` merges precisely _because_ the check failed). The other two
@@ -272,7 +374,7 @@ Three things worth knowing about it:
 - **It constrains the agent, not you.** `PreToolUse` sees the model's tool calls
   only; your own terminal and the GitHub UI are untouched.
 - **It reads command position, not raw text.** Quoted spans are blanked before
-  matching, so a commit message or a doc that mentions `gh pr merge --auto` is
+  matching, so a commit message or a doc that mentions `gh pr merge --auto` is <!-- porcelain-ok: hook reads -->
   prose, not an argument. A gate that blocked its own documentation would be
   something to route around rather than satisfy.
 - **It fails closed.** A command that is merge-shaped but cannot be classified
@@ -280,7 +382,8 @@ Three things worth knowing about it:
   allow ships unverified code.
 
 **[enforced] An open device test that verifies the PR blocks the merge — unless
-the PR says `device-unverified`.** Both routes ask it: the hook, after a gated
+the PR says `device-unverified`, or the test says it runs after ship or that the
+change is behind a flag.** Both routes ask it: the hook, after a gated
 merge has already passed the CI check, and `safe-merge` as condition 6. The
 test→PR edge is the `**Verifies:** #<pr>` line every device test carries
 ("Device-test queue", below). If an open test names this PR:
@@ -288,10 +391,17 @@ test→PR edge is the `**Verifies:** #<pr>` line every device test carries
 - **Run it first** — `/forge:device-test`, close it `completed` when it passes,
   then merge; or
 - **ship before a device pass on purpose, and say so on the PR:**
-  `gh pr edit <n> --add-label device-unverified`. Often the right call: an
+  `gh api repos/<owner/repo>/issues/<n>/labels -f 'labels[]=device-unverified'`. Often the right call: an
   OTA-delivered change can only be tested once it ships. The label stays on the
   PR as the record that it went out unverified. It is not a way past the hook —
-  if nobody has thought about it, ask the user.
+  if nobody has thought about it, ask the user; or
+- **the test itself says it does not hold the merge** (owner, 2026-12-02:
+  "test right after the train is fine"). A test enqueued with `--after-ship`
+  (`**Runs:** after ship`: it can only run once the change reaches the phone)
+  or `--behind-flag V2` (`**Behind flag:** V2`: no user sees the change yet)
+  does not block. The gate's result names which mark cleared it. A test with
+  neither mark blocks as before, so an ungated change whose test could run
+  before the merge still waits for it or for the label.
 
 Repos with no device-test queue skip the lookup entirely. A lookup that fails
 or runs out of time is not "clear": the hook hands that merge to the user as a
@@ -306,7 +416,7 @@ still covers that half.
 Why it exists at all: every rule above was written down before it was enforced,
 and each was then broken by the same session that could have read it — alate's
 five 1-2s merges, forge #22's pipe, and the 2026-09-08 session that merged
-loom#131 and mood-layer#111 with a bare `gh pr merge --squash` an hour after
+loom#131 and mood-layer#111 with a bare `gh pr merge --squash` an hour after <!-- porcelain-ok: history -->
 documenting why not to. `safe-merge` already says it: _a gate the caller can
 decline to invoke is not a gate_. That was true of `safe-merge` itself until
 this hook.
@@ -347,7 +457,7 @@ rule had been prose, and each PR's CI was green against a master that no
 longer existed.
 
 **What this does not catch:** a merge that skips checks-gate — the
-`gh pr checks --watch && gh pr merge` form the hook still accepts, or the
+`gh pr checks --watch && gh pr merge` form the hook still accepts, or the <!-- porcelain-ok: hook reads -->
 GitHub UI — in the window before the sweep posts. Use checks-gate.
 
 ## Local gates stay light — the runner is the authoritative gate
@@ -448,7 +558,7 @@ entries to a `BACKLOG.md`. (Another app that still has one migrates with
 |---|---|
 | A work item: what, why, done-when, what's left **now** | The **issue body**, edited in place so it stays true |
 | Progress notes, findings, status changes, "tried X, didn't work" | **Issue comments**: append-only, one per event |
-| A piece that has its own done state and could close on its own | A **sub-issue** (`gh issue create --parent N`, ≤100 per parent) |
+| A piece that has its own done state and could close on its own | A **sub-issue** (create it, then `gh api repos/R/issues/N/sub_issues -F sub_issue_id=<its .id>`, ≤100 per parent) |
 | A small checklist with no separate lifecycle | `- [ ]` lines in the body |
 | "Does the owner approve X?" | A **draft PR labelled `decision`** that adds or edits a doc in `memory/decisions/`. Merge = approve, close = reject |
 | A decided design, and rejected alternatives worth keeping | `memory/decisions/` (ADR / pitch / RFD) |
@@ -483,7 +593,7 @@ have, so run it before relying on a form. The old `critical` / `high` /
 relabelling.
 
 **Colours live in `tools/labels/lib/labels.js` only** — never hand-pick one in
-`gh label create`; run bootstrap instead, which also re-colours drifted labels.
+`gh label create` or its REST form; run bootstrap instead, which also re-colours drifted labels. <!-- porcelain-ok: prohibition -->
 The palette (owner ruling 2026-09-25) is earthy, muted and bright mixed, one
 colour per label, and a family shares a hue: `P0`–`P3` run brick → sand, the
 device-test queue is browns, and every `needs-*` label is a muted grey-purple
@@ -514,8 +624,11 @@ starts on it claims it straight away rather than leaving it looking free.
   Any session or scheduled task that meets an open `owner-replied` item reads
   the newest owner comment and acts on it **before** its other work, then
   removes `owner-replied` in the same step as its reply. `needs-build` is never
-  an owner answer: it means only "no installable build can reach this test",
-  and drains skip it (it hid alate #650 and #925 for a month).
+  an owner answer: it means only "no installable build can reach this test".
+  A drain skips the TEST STEPS of a `needs-build` item, never its comments:
+  an `owner-replied` on one is read and acted on first (it hid alate #650 and
+  #925 for a month, and #1589-#1638 for four weeks). See "needs-build is a
+  queue with an owner" below.
 - **Never put `needs-input` on a `decision` PR.** Closing a decision PR is a
   valid answer (reject). `pr-close-label-guard.yml` skips `decision`-labelled
   PRs so that answer isn't turned into a follow-up issue.
@@ -531,19 +644,40 @@ starts on it claims it straight away rather than leaving it looking free.
 
 Skills and sessions file through **`wi new`** (`tools/work-item/cli.js`), which
 renders the shared body sections, requires exactly one `--priority P0..P3`,
-and lists the open issues before it creates (`gh issue list -L 1000`, never the
-search API, which lags by minutes and has filed duplicates elsewhere).
+and lists every open issue before it creates (the REST issues list, every
+page; never the search API, which lags by minutes and has filed duplicates
+elsewhere).
 `wi new --dry-run` prints the body without creating anything. `wi` not on
 PATH → `node "${CLAUDE_PLUGIN_ROOT}/tools/work-item/cli.js" new …`. If this
 forge predates the tool, do the same by hand: list the open issues
-(`gh issue list -R <repo> --state open -L 1000 --json number,title`), check
-for a duplicate, then `gh issue create -R <repo> --label <P> --label <type> …`
+(`gh api -X GET --paginate repos/<repo>/issues -f state=open -f per_page=100 --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'`),
+check for a duplicate, then `gh api repos/<repo>/issues -f title=… -f body=… -f 'labels[]=<P>' -f 'labels[]=<type>'`
 with every label in the create call (one write, one notification).
 
-**A missing label fails the whole create.** `gh issue create --label P1`
-refuses outright in a repo that has no `P1` label, and not every repo has the
+**What every new issue carries — one rule, every route — [enforced].**
+Exactly one priority label `P0`–`P3`, and in a repo that has area labels
+(alate, loom: `AREA` in `tools/labels/lib/labels.js`) one area label. The rule
+lives once, in `tools/labels/lib/filing.js`, and every filing route asks it:
+
+- **`wi new`** refuses without `--priority`, or without `--area` where areas exist.
+- **`dtq enqueue`** copies the area from the PR it verifies and the issues
+  that PR closes, as it copies the priority; `--area` overrides. A new test
+  that still has no area in alate or loom is refused with the fix named.
+- **A raw `gh issue create`** (or a REST POST to `repos/<o>/<r>/issues`) in a <!-- porcelain-ok: refused form -->
+  Tessellate-Studio repo is refused by the `PreToolUse` hook
+  `hooks/issue-filing.mjs` when its labels fall short, with the `wi new`
+  command to run instead. One that carries the labels passes; a payload read
+  from a file is not checked. Off: `FORGE_ISSUE_FILING_DISABLE=1`.
+
+_Why:_ in alate (2026-11-16) 54 of 87 open issues had no area label and 35 no
+P label, 24 of the no-area ones device tests: `wi new` checked, the other two
+routes did not (forge#188, forge#189).
+
+**A missing label breaks the create.** `gh issue create` refuses a label the <!-- porcelain-ok: refused form -->
+repo does not have, and the REST create mints a stray label with that name
+instead, so neither is safe in a repo with no `P1` label; not every repo has the
 set yet (litmus had none on 2026-09-19). Before filing into a repo for the
-first time, check `gh label list -R <repo> -L 200`. Missing → run
+first time, check `gh api --paginate "repos/<repo>/labels?per_page=100" --jq '.[].name'`. Missing → run
 `tools/labels/bootstrap.js --repo <repo>` (idempotent). If that isn't possible,
 file with the labels that do exist plus `needs-triage`, and say which P it
 should carry in the body. Never drop the issue because a label is missing:
@@ -586,8 +720,34 @@ label in the sidebar in the same step.
 - **Link a decision to its issue in both directions.** The decision doc gets a
   `**Tracking:** <repo>#N` line; the issue body links the doc.
 - **"Strike-through, don't delete" becomes "close with a reason, never
-  delete".** `gh issue close N --reason completed|not_planned --comment "<why>"`.
+  delete".** Comment `<why>`, then `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` (or `not_planned`).
   Deleting an issue is irreversible and is never an agent action.
+
+### Blocked work has a GitHub dependency, so the trail is one click
+
+Owner, 2026-11-21: alate#1590 could not finish its step 5 until footwear sizing
+(alate#1560) existed, and the only record was a sentence in a comment. A
+sentence cannot be listed, filtered or followed.
+
+- **When an issue cannot proceed until another issue is done, record GitHub's
+  "blocked by" relationship**, not only prose. The blocker's `id` is not its
+  number:
+  `ID=$(gh api repos/<owner>/<repo>/issues/<blocker> --jq .id)` then
+  `gh api -X POST repos/<owner>/<repo>/issues/<blocked>/dependencies/blocked_by -F issue_id=$ID`.
+  List it with `gh api repos/<owner>/<repo>/issues/<blocked>/dependencies/blocked_by --jq '.[]|"#\(.number) \(.title)"'`.
+  GitHub then shows "blocked" on the issue and the blocker lists what waits on
+  it. Verified in alate on 2026-11-21 (same repo); a cross-repo blocker is
+  unverified, so say so in the comment and link it in prose too.
+- **The prose still says why.** The `Blocker:` line (or the comment) names the
+  reason and what unblocks it; the dependency is the machine-readable trail
+  next to it, never a replacement for it.
+- **Who adds it:** whoever writes the blocked verdict. A device-test drain that
+  marks a step blocked by another issue, a `needs-build` item whose `Blocker:`
+  is a gate work item (see "needs-build is an AGENT work item"), a failed test
+  waiting on its fix issue: each adds the dependency in the same turn.
+- **Never invent a blocker to park work.** The blocker must be a real, open
+  issue. Work blocked on a person is `needs-human` with the question, not a
+  dependency.
 
 ## Work claims — say who is on an issue/PR, before you start
 
@@ -607,12 +767,17 @@ wip scan                             # moved recently, but nobody claimed it
 ```
 
 **`wip` not on PATH → run the plugin's own copy with the same arguments:**
-`node "${CLAUDE_PLUGIN_ROOT}/tools/work-claim/cli.js" claim …`. The global
-shim is not reliable: on 2026-09-13 an `npm link` made before the `wip` bin
-existed left `dtq` installed and `wip` missing, every `wip claim` failed with
-"command not found", and alate went its entire history without one claim. The
-SessionStart hook now says so when `wip` cannot be found (and says to run
-`npm ci --omit=dev` in the plugin root if the CLI's deps are missing too). **A
+`node "${CLAUDE_PLUGIN_ROOT}/tools/work-claim/cli.js" claim …`. No
+`CLAUDE_PLUGIN_ROOT` (a cloud session where forge is a hand-attached clone, for
+example `/home/user/forge`) → use the clone's path. The CLI installs its own two
+runtime deps (`commander`, `chalk`) on its first run, so no manual `npm ci` is
+needed (`tools/work-claim/lib/ensure-deps.js`, forge#199). On 2026-11-17 a
+cloud session hit `MODULE_NOT_FOUND` here and worked ~20 minutes with no claim,
+because no SessionStart hook ran to warn it. The global shim is also not
+reliable: on 2026-09-13 an `npm link` made before the `wip` bin existed left
+`dtq` installed and `wip` missing, every `wip claim` failed with "command not
+found", and alate went its entire history without one claim. The SessionStart
+hook says so when `wip` cannot be found. **A
 claim, touch or release that fails is reported to the user — never skipped
 silently.**
 
@@ -667,8 +832,9 @@ sessions alike.
 - **`wip scan` is the other half.** The board can only show what it was told,
   so unclaimed work looks like no work. `scan` lists items that moved recently
   with no claim — it reports, never auto-claims.
-- **It is advisory.** A claim that also names a phone (`--device`) is the
-  device lock — see "Claiming the device" below. There is no separate 🔒
+- **It is advisory** for work items. A claim that also names a phone
+  (`--device`) is the device lock, and that one is enforced — see "Claiming
+  the device" below. There is no separate 🔒
   claim any more.
 
 Format, lifecycle and the reasoning behind every threshold live with the code —
@@ -689,8 +855,8 @@ in the comment that applies it, matching the `wip` staleness window so the two
 conventions read the same way.
 
 ```bash
-gh pr edit <n> -R <owner/repo> --add-label "on hold"
-gh pr comment <n> -R <owner/repo> --body "**On hold** — <why>. Review by **<date, +14 days>**."
+gh api repos/<owner/repo>/issues/<n>/labels -f 'labels[]=on hold'
+gh api repos/<owner/repo>/issues/<n>/comments -f body="**On hold** — <why>. Review by **<date, +14 days>**."
 ```
 
 If the repo lacks the label, create it from the registry — same colour and
@@ -740,10 +906,72 @@ fix in a busy area — list the open PRs already in that file, and fix any claim
 own change makes stale rather than handing it to another session. Commit
 boundaries follow the logical change as usual: a doc edit that is part of the
 change goes in its commit; a separate concern (a regression-log row, a runbook
-status) gets its own commit, same PR is fine. Work items don't collide in
+status) gets its own commit, same PR is fine. A tiny fix (about one line)
+found during other work is a separate commit on the PR you are already on,
+never its own PR; cite its commit ID as the record. A broken `master` that
+blocks your PR is fixed the same way (owner, 2026-11-23). Work items don't collide in
 content any more, because each is its own issue: claim it (`wip claim`)
 instead of checking a file. Full rule:
 [`anti-patterns.md` → "Concurrent branches collide in content"](./anti-patterns.md).
+
+## Plans and research lead into build-feature
+
+Owner, 2026-12-06: **once planning and research are done for a feature or
+fix, the session continues in `/forge:build-feature`.** Planning
+(`/forge:plan`, or an accepted plan-mode plan) and research (the plan skill's
+research phase, `deep-research`, or a researcher agent) produce the input;
+build-feature is where that input turns into acceptance criteria, TDD,
+verification and the status update. A session that builds straight from the
+chat after a plan skips all of that, and one that stops at the doc leaves the
+next session to rediscover what was decided.
+
+- **Hand off, don't restart.** Invoke `forge:build-feature` with the ask plus a
+  pointer to what was produced: the decision doc path
+  (`memory/decisions/<type>-NNN-<slug>.md`), the accepted plan, or the research
+  findings with their sources. Its planning gate (Step 0, item 8) takes that as
+  the planning input and does not re-plan or re-research.
+- **Same session where it fits.** The session that planned has the context;
+  hand off in place. When the build is its own task (another repo, or the user
+  wants it apart), start a new session whose brief names the decision doc.
+- **When not to hand off:** the user said to stop at the plan or the research,
+  or nothing is to be built (a decision to do nothing, a library comparison
+  for later). Say which in one line, so the stop is a choice, not a drop.
+
+**Enforced** by `hooks/build-handoff.mjs` (logic in
+`hooks/lib/build-handoff.js`): on an accepted plan (`ExitPlanMode`), on
+loading a plan or research skill, and on a typed `/plan` or `/research`
+command, it adds the handoff to the session's context. The skill texts say it
+too (plan Step 5); the hook covers research skills forge does not own and
+plan mode. **Not yet confirmed on a live run:** that `PostToolUse` fires for
+`ExitPlanMode` in every client. Off switch: `FORGE_BUILD_HANDOFF_DISABLE=1`.
+
+## Subagents start from forge — the brief says what, forge says how
+
+Owner, 2026-11-24: **any subagent spun up reads forge and follows the skills
+and processes the work calls for.** A subagent knows only its brief, and the
+parent writes the brief: when it leaves the process out, the subagent works
+from the task alone and skips what the parent would have done (a draft PR, a
+claim, the regression log, a root-cause fix).
+
+**Enforced** by the `SubagentStart` hook `hooks/subagent-briefing.mjs`, which
+adds `hooks/lib/subagent-briefing.js` to every subagent's context, whatever its
+type and whoever started it. That file is the briefing's one source: it sends
+the subagent to the repo's `CLAUDE.md`, the skill for its work and the
+sections of these standards its task touches (by heading, so it does not
+restate rules that would then drift), defers to a forge agent charter when the
+prompt is one, and asks for any brief/standard conflict to be reported. A test
+checks that every file and heading it names exists.
+
+**The parent still writes a full brief.** The hook carries the process; the
+brief carries the task, the files, what is already ruled out and what done
+looks like. Neither stands in for the other.
+
+**Not yet confirmed:** whether `SubagentStart` fires for agents started by
+the `Workflow` tool (Claude Code's docs name the Agent tool). The workflow
+scripts' own agent charters (`references/agents/`) carry their process until
+that is checked on a live run.
+
+Off switch: `FORGE_SUBAGENT_BRIEFING_DISABLE=1`.
 
 ## Root-cause fixes, not band-aids
 
@@ -768,6 +996,70 @@ before it is named ([`anti-patterns.md`](./anti-patterns.md) → "A cause is a
 controlled comparison"). A rule the owner states covers every state: see
 "Every reported rule covers every state" below.
 
+## Replace, prove, shadow, then remove — never swap a working part in one step
+
+Owner decision 2026-11-21; binds every repo, session, agent and scheduled task.
+In the owner's words: "I don't want you to break something in the heat of the
+moment." When a tool, service, dependency, SDK, config or setup is being
+**replaced** by another, or an existing one is **changed** in what it covers
+(a new crash handler, a moved cron, a swapped auth provider, a new monitor in
+place of an old one), the old one stays until the new one has earned the job.
+
+0. **Is the change worth making at all? Ask before proposing it.** Name the
+   concrete cost or pain the change removes: money the old part costs, a
+   failure it causes, a build it blocks, a real limit it has. Tidiness, "one
+   fewer tool" or "X already does that" is not a reason on its own. If the old
+   part works and costs nothing, **do not propose the switch**: the prove and
+   shadow cycle below is real work (a release, live tests, three builds), and
+   spending it on a change nobody needs is a fool's errand. Check the
+   replacement's actual coverage before suggesting it, too: the gap usually
+   shows up here, not in step 1. Only a change that passes this gate enters
+   steps 1 to 3, and the proposal states the reason it passed.
+1. **Prove the replacement live, first.** Fire the thing it claims to cover,
+   in real time, on a real build of the app (a release-shaped build, not a dev
+   server or a unit test), and record the evidence in the issue or PR: the
+   event id, a screenshot, the log line, the run URL. Example: before dropping
+   Crashlytics because Sentry "should" catch native crashes, force a native
+   crash on an installed build and show it arriving in Sentry with a readable,
+   symbolicated stack. **"The config says it should work" is not proof**, and
+   nor is a docs page, a green CI run or a test that mocks the service
+   ([`anti-patterns.md`](./anti-patterns.md) → "A monitor must be proven to go
+   RED, not merely green today").
+2. **Shadow, don't delete.** Once proven, the old one is shelved, not removed:
+   both run side by side. Count **consecutive builds** in which the tests are
+   actually fired again (step 1's trigger, on that build) and the replacement
+   catches everything the old one did, with no gap and no new issue. A build in
+   which nobody fired the test does not count, either way.
+3. **Remove after 3 clean builds.** Only after **3 consecutive clean builds**
+   does the old one come out of the setup, in its own PR that links the three
+   pieces of evidence. **Any failure resets the count to zero**: a missed
+   event, an unreadable stack, a lost alert, a broken build.
+
+Track the count in the issue that owns the change (one comment per build:
+build id, what was fired, what each side showed). A removal PR with fewer than
+three linked clean builds is not ready, whoever opens it.
+
+**Scope.** A like-for-like version bump of the same dependency is not a
+replacement (Dependabot and `security-sweep` cover those). Anything that moves
+coverage from one thing to another is, including deleting something because
+"X already does that". When in doubt, it is one.
+
+**Urgent removals.** If the old part is itself the harm (a live security
+hole, a crash it causes, a cost the owner wants stopped today), turning it
+off is a **contained fix, not the root fix** (see "Root-cause fixes, not
+band-aids" above): say so, and run steps 1 to 3 on the replacement afterwards
+before the removal is called done.
+
+_Why:_ alate reports crashes to both Sentry and Firebase Crashlytics, and a
+session proposed dropping Crashlytics because Sentry's config
+(`enableNativeCrashHandling: true`, symbols uploaded by CI) suggested it
+already covered native crashes (2026-11-21). The owner refused any removal
+until the replacement is tested live and shadowed, and made that the rule for
+every repo. Checking then showed the switch was never worth it: Crashlytics is
+free, works, and was the only tool decoding Android Java crashes (the R8
+mapping file went to Crashlytics only; Sentry got JavaScript source maps). The
+owner: "why are we forcing change here?" That added step 0.
+
 ## Bug-fix pre-flight — read the regression log FIRST
 
 Before writing any code for a reported bug, read the app's
@@ -778,16 +1070,18 @@ is minutes):
    regressed (run its test), patch from that starting point — don't re-discover.
 2. No match → TDD loop below; once the fix lands, add a new entry
    (symptom → root cause → fix → test → lesson). One-liners get logged too.
-   Key the new row by date — `YYYY-MM-DD` plus a letter for a second row the same
-   day (`2026-07-26a`, `2026-07-26b`) — never a hand-picked sequential number: two
-   sessions appending on different days then cannot collide, and a same-day clash
-   shows up as a visible letter conflict instead of a silent renumber. Rows already
-   carrying integers keep them, so existing "row 34" references stay valid. Check
-   who else is in the file first (see "Shared planning docs" above).
+   Key the new row by the date plus three random characters (`2026-12-01-k7q`;
+   alate: `node scripts/log-key.mjs`) — never "the next free letter" and never a
+   sequential number. Both are counters that each branch fills in from its own
+   base, so parallel sessions pick the same one, and a union-merged log keeps both
+   rows silently (alate, 2026-11: five duplicate keys on master; alate ADR 021).
+   Existing letter and integer keys keep their key, so "row 34" and "2026-07-26a"
+   references stay valid. Check who else is in the file first (see "Shared
+   planning docs" above).
 3. 3+ entries on one theme → promote to an anti-pattern (app's
    `memory/project_anti_patterns.md`, or here if app-agnostic).
 4. **Search the tracker for the same complaint, too — closed issues
-   included** (`gh search issues -R <repo> "<symptom words>" --state all`).
+   included** (`gh api -X GET search/issues -f q='repo:<repo> is:issue <symptom words>' --jq '.items[] | "#\(.number) \(.state) \(.title)"'`).
    A complaint that comes back after a "fixed" issue closed means the earlier
    fix covered part of it. Before you write code, say what that fix missed and
    why, and make your fix cover the gap.
@@ -843,7 +1137,11 @@ diff — backend, data-flow, tooling, not just UI**; skip with a one-line note
 for a true one-liner:
 
 1. `/code-review` — correctness bugs + reuse/simplification/efficiency findings
-   in the current diff. Triage and fix what's real.
+   in the current diff. Triage and fix what's real. A diff over ~50 lines from a
+   single-agent build gets the `adversarial-review` workflow instead
+   (build-feature Step 5.5), **run without asking**: invoking build-feature is
+   the owner's standing opt-in to multi-agent orchestration (owner, 2026-11-21).
+   Never wait for approval or substitute `/code-review` for want of it.
 2. `/simplify` — applies reuse/efficiency/altitude cleanups (quality only, no
    bug hunt). It edits the working tree — re-run typecheck + tests after.
 3. Commit cleanups separately (`chore: simplify <scope>`) — don't mix them into
@@ -903,6 +1201,14 @@ marker from this fixed set:
   says, in plain words, what was broken for the person using the product. A
   bug fix must never read like a feature or a chore. *Precedent: a chat about
   the alate#1898 fix (PR #1903) gave no sign it was a bug.*
+- **Enforced on PR bodies** (forge#211). `hooks/report-markers.mjs` refuses
+  a `gh pr create` / `gh pr edit`, or a REST create or edit of `repos/…/pulls` (forge#220), whose body has no marker or has a top-level <!-- porcelain-ok: hook reads -->
+  point without one. It is a plugin hook, so it fires in every session, chip
+  and subagent where forge is enabled, not only ones that read this file.
+- **Nudged on chat reports.** `hooks/reply-markers.mjs` (Stop) reads the
+  final reply; when it has two or more top-level points and any lacks a
+  marker, it sends the agent back once to restate it. Shorter replies are
+  left alone, and a second miss is let through rather than looping.
 - **No new markers.** A meaning the set cannot express goes in words, or is
   proposed to the owner as a change to this table.
 - **Summary only.** Code, logs, quoted output and tool narration stay
@@ -940,12 +1246,140 @@ nothing is parsed out of prose.
 | Situation | Issue state | Labels |
 |---|---|---|
 | Pending, agent-runnable | open | `device-test` |
-| Pending, needs a person | open | `device-test` `needs-human` |
+| Pending, needs a person (a `HUMAN:` step, see below) | open | `device-test` `needs-human` |
 | Blocked on a native build | open | `device-test` `needs-build` |
 | Parked by decision | open | `device-test` `parked` |
 | Failed, bug filed | **open** | `device-test` `failed` |
 | Passed | closed, reason `completed` | `device-test` |
 | Withdrawn / superseded | closed, reason `not_planned` | `device-test` |
+
+### A drain prepares its data — "blocked on data" is a drain failure
+
+Owner decision 2026-11-23. A test whose steps need app state (cards, verdicts,
+a profile, a gender, a size, a bought or arrived piece) is **agent-runnable**:
+the drain builds that state, then runs the steps. Missing data is the drain's
+job, not a blocker and not a question. *(2026-11-21 to 2026-11-23, alate:
+#1973 needed Great fit + Likely fit + Some concerns cards, #1974 a third card
+and a scannable dev-store product, #1690 a bikini-bottom, trousers, a men's
+shirt and a gender switch, #1638 a piece in arrived/bought state, #1590 a shoe
+with a nominated size, #1756 a second fit. Each was reported as "needs data" or
+"needs human" until the owner said "seed it", and a later drain did it in one
+pass. His words: tests were "stacked up as blockers or rolled over for
+days/weeks - this was the exact reason why the needs-human rule was brought in
+and this session shows it's not effective".)*
+
+1. **Every item states its seed.** A `**Seed:**` body field (`dtq enqueue
+   --seed "…"`) lists the state the steps need: cards and their verdicts,
+   profile, gender, size, wardrobe state. The enqueuing session fills it while
+   the context is warm. An item without one: the drain reads the steps, writes
+   the Seed field itself (a comment is fine, the body is not rewritten, see
+   "Never rewrites its Steps/Expect") and says so in its evidence. A step that
+   needs state and a Seed line that does not mention it is the same gap.
+2. **Where the seed is built.** On the **preview app or a persona**, never
+   production and never the owner's real profile. When the state can only be
+   built by editing the profile on the device (measurement variants, gender,
+   size), snapshot the profile first and restore it after, under "Wiping app
+   data on a real device" (back up before any wipe, restore and verify before
+   releasing the claim). A value the backup cannot see means that profile is
+   not edited: seed through a persona or the preview app instead, and if no
+   such route exists it is a drain failure (item 5), not a `HUMAN:` step.
+   **Re-seed after anything that changes the state.** A step that buys or
+   arrives a piece, switches gender, clears measurements or wipes app data
+   spoils the deck for the next item: rebuild what it consumed before the next
+   item runs, so a verdict never rests on state an earlier item left behind.
+3. **Links come from the queue, scrapes happen once.** Product links already in
+   the issue and its comments are the source; scrape each brand page ONCE
+   (`persona-product.ts <url> --save scrape.json`, then `--file`), reuse the
+   result for every item that needs it, and never loop brand sites or live
+   APIs. A product the issue does not name is picked by parameter from the
+   litmus test catalog.
+   **The one exception: a test of the app's own rate limit** (alate owner,
+   2026-12-03). An item whose point is to trip our own API's limit (e.g. a
+   "busy" card on HTTP 429) may run checks back to back until the 429, on the
+   app's **dev / test store links only**, never a real store or brand site.
+   Trip it once per item, not in a loop, and say in the evidence comment that
+   the limit was tripped on purpose.
+4. **The standard seed deck, per app.** A drain builds this once per sitting
+   and reuses it across items; extend it when an item needs more.
+   - **alate:** a deck of mixed verdicts (Great fit, Likely fit, Some
+     concerns, at least one of each); a shoe with a nominated size; a
+     bikini-bottom; trousers; a men's shirt (and the gender switch to reach
+     it); one piece **bought** and one **arrived**; a second fit; Advanced-account
+     measurement variants (exact measurements present, absent, partial).
+     **Built by `backend/scripts/dtq-seed.ts`** (alate#2038), from `backend/`:
+     `npx tsx scripts/dtq-seed.ts plan` (offline, checks the deck against
+     `deck.golden.json`); `npx tsx --env-file=<backend/.env> scripts/dtq-seed.ts
+     seed` writes it to the preview account only (`PREVIEW_USER_ID`, any other
+     is refused), snapshots the profile first and relaunches Alate Preview;
+     run `seed` again after a test spends an item. `snapshot` / `restore` keep
+     and put back the profile (local scratch only, never printed); `scrape`
+     refreshes the saved pages, one read per page.
+   - **loom** (browser-verified): the dev store's 15 `seed-e2e` products with
+     their charts (product, collection and shop scope), offerings, model
+     sizing and stock states (a size sold out and coming back, fully sold out
+     either way); no fabric on any product; exactly one size-range tap
+     ("above") on Heritage Cardigan, none elsewhere; niches tall, petite,
+     slow-fashion. **Built by `npm run seed:verify -- --fix`** from a loom
+     checkout of `main` whose `.env` holds the dev-store Admin token and the
+     Supabase service key (loom#317); plain `npm run seed:verify` reports what
+     differs. Run `--fix` again after an item that saves fabric, edits a
+     chart, changes stock or taps. Which product carries what:
+     `docs/E2E_TEST_MATRIX.md` → "The device-test seed". A sign-in to the
+     dev store's Shopify admin is the one step the deck cannot build.
+   - **mood-layer, badige:** none yet. The first drain that seeds for one
+     adds its deck here in the same PR as the first use.
+5. **Blocked on data is a drain failure, never a reason to leave an item
+   open.** If the drain cannot build a seed, the wrap-up lists the item under
+   **drain failures** with exactly what it tried and what it did not try, and
+   spawns a chip for the missing tool or access. `needs-human` is reserved for
+   genuinely human-only steps: haptic feel, screen readers, iPhone/iOS, camera,
+   a real sign-in, two phones, wording judgement. "No data", "no exact
+   measurements", "deck has only one card" are never on that list.
+6. **A suspected bug seen once is not reported yet.** Before filing it, re-try
+   on **at least two other items** (or two other pieces/cards) and after an app
+   **relaunch**. Report it only if it reproduces, saying which entry points
+   did and did not. *(2026-11-23, alate#1638: a wardrobe-pill "bug" was
+   surfaced after three taps on one card.)* A single-shot oddity that does not
+   reproduce is noted on the test, not filed.
+7. **Stale agent-runnable items are agent failures.** Any plain pending item
+   (open, no `HUMAN:` step, not `failed`, `needs-build` or `parked`) created
+   more than **7 days** ago is listed in the wrap-up as an agent failure, with
+   why it is still open, and is worked in that drain. The clock runs from
+   creation. `dtq` marks it `STALE` (7 days here; `needs-build` has its own
+   14-day rule below, and a `failed` test is tracked by its bug).
+
+### needs-build is an AGENT work item, never an owner wait
+
+Owner decision 2026-11-18 (forge#196). `needs-build` tells an agent "pick this
+up": get a build that can carry this test, apply the owner's feedback if any,
+and drain it. It is never a note that the owner must act. The old reading
+("wait") left alate #1589, #1590, #1591 and #1638 for 28-31 days behind the V2
+gate and #1756 for 14 days, and the owner's feedback on them reached no agent.
+
+1. **Every `needs-build` item has an agent owner and a next action.** The
+   comment that adds the label starts with `Blocker: binary` (a build must be
+   installed) or `Blocker: gate` (a feature gate keeps it out of every build)
+   and `Next:` the exact action an agent takes. No `Owner:` line is needed:
+   the owner is always an agent. If only the owner can unblock it (a store
+   console step, a taste decision), that is `needs-input`, not `needs-build`.
+2. **Owner feedback is read and applied.** `owner-replied` on a `needs-build`
+   item is acted on before anything else (see "Owner answers"). If the answer
+   asks for a change, spawn a fix chip via `forge:build-feature` and record
+   its `task_id` on the item, exactly as for a `failed` test.
+3. **Agents work the queue, and 14 days is the alarm.** Any session or
+   scheduled task that finds a `needs-build` item takes it: claim it, do the
+   `Next:` action, then re-drain. `dtq` marks one older than 14 days `STALE`
+   and roadmap-pulse lists it. A stale item is a failure of the agents, not a
+   question for the owner: the next session takes it, or withdraws it
+   (`not_planned`) with a reason.
+4. **Builds stay cloud-only and on demand.** An agent dispatches the one
+   gate-open dev build with `workflow_dispatch` (never a schedule), per "CI
+   spend". The owner pre-approved this (2026-11-18, "yes, on demand"): no ask
+   each time. One build per batch of waiting items, never `on: push`, never
+   `schedule:`, and only when an open `needs-build` item needs it.
+5. **A gate is a work item.** Many items blocked by one `Blocker: gate` are
+   one problem: file one issue for the gate, assigned to an agent, and link
+   every blocked test to it.
 
 **A failed test stays OPEN**, labelled `failed`, linking the bug it produced.
 It is retired only when a later drain re-runs it after the fix lands and it
@@ -1002,6 +1436,7 @@ dtq enqueue --repo alate --intent "budget-column-739 — BUDGET is always the fi
   --verifies 739 --sha 8d3ce08 \
   --delivery "production OTA once #739 lands. Both platforms." \
   --needs-runtime 1.3.1 \
+  --seed "profile with a budget set, then cleared; any deck" \
   --step "Profile → Price range → clear any budget. Open a fit check." \
   --step "HUMAN: judge whether the ring reads as empty rather than broken." \
   --expect "Five columns, BUDGET an empty ring with a muted em dash."
@@ -1041,6 +1476,10 @@ node tools/labels/bootstrap.js --repo <repo>   # idempotent; --dry-run first
   **It is also what the merge gate reads:** while this test is open, PR
   `#<pr>` does not merge unless it carries `device-unverified` ("Merge on
   green", above).
+- **`**Runs:** after ship`** (`--after-ship`) and **`**Behind flag:** <flag>`**
+  (`--behind-flag V2`) — optional. Either one stops this test holding the
+  merge (above). Set them when they are true: they are the enqueuer's word,
+  and the merge result repeats them.
 - **`**Delivery:**`** — how it reaches the phone: production OTA
   (published/pending) | needs tag build v<x.y.z> | Expo Go | dev build | APK
   sideload.
@@ -1071,7 +1510,9 @@ itself — launch/force-stop, `adb shell input tap`/`text`/`keyevent`,
 `adb exec-out screencap -p`, logcat — and involves a human only for what needs
 judgment or a human-only surface (gesture feel, camera/biometrics,
 real-account sign-ins, iOS/TestFlight where there is no adb). Prefix those
-`HUMAN:`; that prefix is what labels the issue `needs-human`.
+`HUMAN:`; that prefix is what labels the issue `needs-human`. **Missing app
+data is not on that list** — put it in the `**Seed:**` field instead ("A drain
+prepares its data", above), and add `--seed` to the enqueue.
 
 **Code tier — prefer a worktree check to a phone.** Not every device-test
 needs a phone (owner, 2026-11-17). A step that a check in a worktree can
@@ -1164,7 +1605,7 @@ test is the **parent**. It does not wait on the issue, and it does not poll it:
 2. **Check the drain's ticket once, about an hour after the next train slot**
    (the trains run 13:00 and 23:30 IST, so about 14:00 and 00:30), by a
    one-shot scheduled wake-up, not a loop and not a Monitor on the issue:
-   `gh issue view <n> --json state,labels,comments` and read what the drain
+   `gh api repos/<repo>/issues/<n> --jq '{state, labels: [.labels[].name]}'` and `gh api --paginate "repos/<repo>/issues/<n>/comments?per_page=100"`, and read what the drain
    posted since the hand-off. Nothing posted yet: say so and check again after
    the next slot; the train may not have run, and a poll in between finds
    nothing the schedule does not.
@@ -1228,11 +1669,19 @@ last held test before claiming the next: the gap is a free phone to everyone
 else. If a claim with `--device` cannot get its `claimed` label, `wip` exits
 non-zero — the lock is found by that label, so treat it as not claimed.
 
-**Two windows, on purpose.** The work claim survives seven days of silence
-(nobody is blocked waiting on a piece of work). The PHONE is scarce, so a
-claim stops holding it after **30 minutes with no touch** — while the claim
-itself stays on the issue. Touch it every time you drive the device (`wip
-touch <repo>#<n>`). **Only the claim's own `Last touch` counts for the
+**Silence does not free the phone** (forge#233, replacing "two windows").
+A held device claim holds the phone until it is released, its test closes, it
+is taken over with `--force`, or the work claim itself is abandoned (seven
+days). It used to stop holding after 30 minutes with no touch; drains do not
+touch that often, and on 2026-12-03 the board read `free` while a drain was
+on the Pixel. Past **30 minutes with no touch** Devices now says the claim is
+silent but still held, and only a `wip claim --force` takes it: the claim
+it posts names EVERY holder it took the phone from (`Took over: a, b`),
+which retires each one's claims on every test on that phone, so leftovers
+from several finished drains clear in one go. `--device` added later to a
+claim you already hold gets the same busy check. Touch it every time you drive the device (`wip
+touch <repo>#<n>`). A claim by a `drain-…` holder with no Device line on a
+phone app's test (not loom) holds the Pixel. **Only the claim's own `Last touch` counts for the
 phone** — not activity on the issue, which would refresh every claim on it at
 once, a crashed drain's included. A `--force` takeover retires the claim it
 replaced, so a dead holder's comment never wins the phone back.
@@ -1254,7 +1703,14 @@ replaced, so a dead holder's comment never wins the phone back.
 
 **An unreadable lock is not a free device.** If any queue repo cannot be
 read, `dtq` prints `? UNREADABLE` for every phone — the claim holding it may
-be in exactly that repo — and that is a reason to stop.
+be in exactly that repo — and that is a reason to stop. `wip board` and `dtq`
+both exit 1 and print `BOARD INCOMPLETE` when anything could not be read, so
+never grep a board for a device name: a missing line is unknown, not free
+(forge#215). `wip claim --device` runs the same check itself before it posts:
+it refuses when the queue cannot be read, and when another live claim holds
+the phone it names that session and exits 2. Queue your test behind it as a
+`device-test` issue; `--force` takes a visible holder's phone, never an
+unreadable one.
 
 - **Before driving the device:** read `dtq`. Held by someone else and live →
   don't touch it; report who holds it, which test, what it's waiting on.
@@ -1275,8 +1731,38 @@ be in exactly that repo — and that is a reason to stop.
     survives the process tree.
   - **Two claims seconds apart are not simultaneous — the lower comment id
     holds the phone** (rule 1), and the later one releases and stands down.
-- **It is advisory.** Nothing can stop a raw `adb` command, and it is not
-  trying to. It removes the ambiguity, which is the part that actually failed.
+- **The hook enforces it** (forge#237, 2026-12-06). `hooks/adb-guard.mjs`
+  refuses any Bash or PowerShell command that **changes** a phone (`adb shell
+  input`, `pm clear`, `am start`, `am force-stop`, `monkey`, `install`,
+  `uninstall`, `push`, `settings put`, `svc`, `cmd …`, `tap-label.js`,
+  `maestro test`; anything on the phone not known to be read-only) unless
+  **this session** holds a live claim on that phone, by the same rule `dtq`
+  and `wip claim --device` use. A free phone is not yours: claim first.
+  Read-only adb (`devices`, `logcat`, `dumpsys`, `screencap`, `uiautomator
+  dump`, `getprop`, `pidof`, `settings get`, `pm list`, `pull`) and
+  emulators need no claim.
+  - **"This session"** is the session id every claim records (`claude
+    --resume <id>`), a drain's `--holder` claim included, so nothing extra
+    is set. A nested drain shares its parent's id: the hook keeps sessions
+    apart, and two drains inside one session are still kept apart by rule 1.
+  - **The earliest live claim holds the phone** (rule 1 below), so a
+    rival's later, losing claim never locks out the session that claimed
+    first. **Unreadable claims refuse** (fail closed). A refusal always
+    re-reads; a read is reused for 5 s, only to allow, so a tap loop does not
+    hammer GitHub. A takeover can therefore take up to 5 s to bite.
+  - **Emergency override:** the owner starts Claude Code with
+    `FORGE_ADB_GUARD=off` in its environment. It cannot be set from inside a
+    command, and every command it lets through is appended to
+    `~/.claude/forge-adb-guard.log`.
+  - **It reads wrapped calls too:** `bash -c` (and `-lc`), `cmd /c`,
+    `powershell -Command`, `$( … )`, `if adb …`, `xargs adb`, `$ADB`, a
+    heredoc or pipe into a shell, and `node -e` / `python -c`
+    code that mentions adb (refused when it cannot tell). Also refused:
+    `adb reverse`, `kill-server`, `disconnect` and `logcat -c`, which cut or
+    wipe another session's link or evidence.
+  - **What it cannot see:** adb called from inside a script file other than
+    `tap-label.js`, or a deliberately disguised name. It stops honest
+    mistakes; the claim rule still applies where it cannot look.
 
 ## Docs stay lean — shipped items collapse to a one-line tombstone
 
