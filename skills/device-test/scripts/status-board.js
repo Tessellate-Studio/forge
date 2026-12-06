@@ -139,9 +139,7 @@ function renderRepo(result, opts) {
     );
   }
 
-  // A reopen needs a reason comment (workflows.md → "Keeping a test true");
-  // without one every later drain reads the test as someone's pending call
-  // (alate#1974, forge#239). An unreadable timeline is said, never skipped.
+  // Reopens with no reason (workflows.md → "Keeping a test true", forge#239).
   const silent = result.items.filter(i => i.silentReopen);
   if (silent.length > 0) {
     lines.push(
@@ -458,7 +456,7 @@ async function main() {
     // that could not be read makes the whole board exit 1, so nothing that
     // scripts against dtq can read a partial board as a complete one.
     const incomplete =
-      results.some(r => r.error || (r.reopenErrors || []).length > 0) ||
+      results.some(r => r.error || r.reopenErrors) ||
       devices.some(d => d.error);
     process.exitCode = incomplete ? 1 : 0;
 

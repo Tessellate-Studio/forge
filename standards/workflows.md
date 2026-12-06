@@ -1251,7 +1251,7 @@ nothing is parsed out of prose.
 | Parked by decision | open | `device-test` `parked` |
 | Failed, bug filed | **open** | `device-test` `failed` |
 | Passed | closed, reason `completed` | `device-test` |
-| Withdrawn / superseded | closed, reason `not_planned` | `device-test` |
+| Withdrawn / superseded (the whole test) | closed, reason `not_planned` | `device-test` |
 
 ### A drain prepares its data — "blocked on data" is a drain failure
 
@@ -1384,7 +1384,9 @@ gate and #1756 for 14 days, and the owner's feedback on them reached no agent.
 
 **A failed test stays OPEN**, labelled `failed`, linking the bug it produced.
 It is retired only when a later drain re-runs it after the fix lands and it
-passes. Closing on failure is how a bug stops being re-checked.
+passes, or when the owner supersedes the failed step's Expect (the
+behaviour is intended; device-test skill, Step 1 → "Owner comments").
+Closing on failure is how a bug stops being re-checked.
 
 **Withdrawn is not a pass.** `not_planned` means superseded, invalid, or
 dropped — reporting it as done would claim a verification nobody performed.
@@ -1590,9 +1592,8 @@ cross-references make finding them a lookup rather than a search.
 **Reopening a closed test needs a comment saying why**, starting
 `Reopened:` (forge#239). A test reopened with no reason reads to every later
 drain as somebody's pending decision, and nobody can tell what is left to
-do. `dtq` flags an open test as `REOPENED?` when no `Reopened…` comment
-follows its last close (one posted up to two minutes before the reopen, as
-"Reopen with comment" does, counts). Post the reason, or close it again.
+do. `dtq` flags an open test as `REOPENED?` when no `Reopened:` comment
+follows its last close. Post the reason, or close it again.
 
 **Enqueue in the same session that ships the change.** A test written while
 the context is warm has real Steps and a real Expect; one written later from

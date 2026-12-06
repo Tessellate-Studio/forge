@@ -362,8 +362,10 @@ Classify every open test by its labels first, then (for the rest) by Steps:
 - **Labelled `failed`** — a previous drain filed this one. It is open work,
   so it gets re-checked every drain: read the bug it links (`gh api repos/<repo>/issues/<bug>`).
   **Bug closed** → re-run the test now; if it passes, remove `failed` and
-  close the test `completed`, which is the only thing that actually retires a
-  failure. **Bug still open** → check whether its recorded `task_id` chip is
+  close the test `completed`, which retires the failure. **The owner superseded the failed step** ("Owner comments" below)
+  → record it superseded, remove `failed`, close the linked bug `not_planned`
+  with that reason, and judge the test on its other steps (Step 3 → Pass).
+  **Bug still open** → check whether its recorded `task_id` chip is
   still live (`mcp__ccd_session__dismiss_task` reports an already-started or
   dismissed task); if the chip is gone and the bug is not fixed, **spawn a
   fresh one** (Step 3 case 3) and record the new id in a comment on the
@@ -385,14 +387,14 @@ Classify every open test by its labels first, then (for the rest) by Steps:
   more cheap look in case a human already installed a newer build since the
   label was added — if it's now satisfiable, remove `needs-build` and treat it
   like any other test this run; if still blocked, leave it exactly as-is.
-- **Labelled `owner-replied`** — the owner answered a question on this test.
-  Read the newest owner comment first and do what it says (re-run, change a
-  step, park it, close it) before classifying it further; remove
-  `owner-replied` in the same step as your reply (`workflows.md` → "Owner
-  answers"). Never read `needs-build` as an owner answer.
 - **Owner comments, on EVERY test you take, whatever its labels** (forge#239).
   Read the owner's comments on the test before you carry any earlier verdict
-  forward, and apply them in this drain:
+  forward, and apply them in this drain. `owner-replied` means one is
+  waiting: read the newest first, act on it before classifying the test
+  further, and remove the label in the same step as your reply
+  (`workflows.md` → "Owner answers"). Never read `needs-build` as an owner
+  answer. What a comment asks decides what you do:
+  - **Re-run, change a step, park it, close it**: do that.
   - **A request for a product change** (a missing state, a wording, a new
     behaviour) is not part of this test. File it at once as its own issue
     with `wi new` (`workflows.md` → "Filing an issue"): type `bug` or
@@ -404,11 +406,15 @@ Classify every open test by its labels first, then (for the rest) by Steps:
     owner filed alate#2326 by hand).
   - **A step whose Expect the owner superseded** (a later decision says the
     behaviour is intended) is recorded as `⏭ SUPERSEDED — owner, <date>`, not
-    as a failure and not as a won't-fix candidate. It never keeps the test
-    open.
+    as a failure and not as a won't-fix candidate.
   - **A step the owner decided not to run** is recorded as
-    `⏭ NOT RUN — owner decision, <date>`. It counts toward a close (Step 3,
-    Pass).
+    `⏭ NOT RUN — owner decision, <date>`.
+  Both owner outcomes leave the step's box unticked (nobody ran it); the
+  per-step table carries the reason, and Step 3 → Pass says how they count.
+- **`dtq` shows `REOPENED?`** — the test was reopened with no reason
+  (`workflows.md` → "Keeping a test true"). Read the comments since the last
+  close; if the reason is clear, post `Reopened: <why>`, otherwise ask with
+  `needs-input`.
 - **Labelled `parked`** — parked by decision. Skip it on every run and list
   it in the wrap-up; only the user un-parks a test.
 - **Has `CODE:` steps** (any state above except `parked`): those run first in
@@ -667,7 +673,9 @@ For each OPEN item on the current app:
    owner outcomes from Step 1: superseded, or not run by owner decision —
    any other ⏭ NOT RUN row is not a pass; the issue stays open with the
    unticked boxes saying what is left) → close it as completed, and name any
-   owner-decided rows in the closing comment:
+   owner-decided rows in the closing comment. At least one step must be ✅:
+   a test with only owner-decided rows verified nothing, so it closes
+   `not_planned` (withdrawn) with the same note:
    ```bash
    gh api repos/Tessellate-Studio/<repo>/issues/<n>/comments -f body="<what ran, on which build, and what you saw>"
    gh api -X PATCH repos/Tessellate-Studio/<repo>/issues/<n> -f state=closed -f state_reason=completed
@@ -749,7 +757,8 @@ One table: item · app · verdict (✅ code-verified, no device — with the evi
 comment link / ✅ agent-verified, with screenshot / ✅ human-
 confirmed / ❌ → filed link + chip `task_id` (or "chip re-spawned", or how
 many drains it has been open) / 🔧 needs build → what would unblock it / 🙋
-needs-human → the specific `HUMAN:` steps waiting). Identify each test by its
+needs-human → the specific `HUMAN:` steps waiting / ✅ closed on owner
+decisions → the owner-decided rows / owner change → filed link). Identify each test by its
 issue number (`alate#712`) so the user can jump straight to it.
 **Drain failures go in their own list, above the table's other rows:** every
 item left open because the drain could not build its seed (what it tried, what
@@ -762,7 +771,8 @@ body fields or stacked two tests in one body, say what you REPAIRED (Step 0.3)
 what's missing. "N tests need attention" with nothing done about them is not
 an acceptable wrap-up line. **A daily automated run only speaks up if this table has at
 least one non-empty row** (something tested, failed, newly logged as
-needs-build, or a failure whose chip had to be re-spawned) — an empty drain
+needs-build, a failure whose chip had to be re-spawned, or an owner change
+request filed) — an empty drain
 stays silent per the "quiet is correct" rule,
 same as the SessionStart hook.
 

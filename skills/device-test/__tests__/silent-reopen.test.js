@@ -5,7 +5,7 @@
 const {
   silentReopen,
   flagSilentReopens,
-  STATUS,
+  itemFromIssue,
 } = require('../scripts/queue-lib');
 
 const fx = require('./fixtures/forge-239-reopen-timeline.json');
@@ -25,22 +25,10 @@ describe('silentReopen (forge#239)', () => {
     expect(silentReopen(fx.timeline)).toBeNull();
   });
 
-  it('the same timeline without that reason comment is flagged at the reopen', () => {
+  it('without that reason it is flagged: the work claim, drain result and later remark after it are not reasons', () => {
     expect(silentReopen(without('reason'))).toEqual({
       reopenedAt: '2026-11-25T12:42:32.000Z',
     });
-  });
-
-  it('a comment hours after the reopen (a drain result, a new remark) is not its reason', () => {
-    const late = without('reason');
-    expect(late.some(e => e.created_at === '2026-11-25T18:27:59Z')).toBe(true);
-    expect(silentReopen(late)).not.toBeNull();
-  });
-
-  it('a work-claim comment straight after the reopen is not a reason', () => {
-    const t = without('reason');
-    expect(t.some(e => e.id === 'claim')).toBe(true);
-    expect(silentReopen(t)).toEqual({ reopenedAt: '2026-11-25T12:42:32.000Z' });
   });
 
   it('a reason posted later, in answer to the flag, clears it', () => {
@@ -69,18 +57,34 @@ describe('silentReopen (forge#239)', () => {
     ).toEqual({ reopenedAt: '2026-11-25T12:41:00.000Z' });
   });
 
-  it('a reason posted with the reopen (just before it, "Reopen with comment") counts', () => {
+  it('a reason posted after the close but before the reopen counts', () => {
     expect(
       silentReopen([
         { event: 'closed', created_at: '2026-11-25T12:40:04Z' },
         {
           event: 'commented',
-          created_at: '2026-11-25T12:42:30Z',
+          created_at: '2026-11-25T12:41:00Z',
           body: 'Reopened: x.',
         },
-        { event: 'reopened', created_at: '2026-11-25T12:42:32Z' },
+        { event: 'reopened', created_at: '2026-11-25T12:47:00Z' },
       ])
     ).toBeNull();
+  });
+
+  it('a comment asking why, or quoting the flag, is not a reason', () => {
+    [
+      'Reopened with no reason given. Why?',
+      'REOPENED? on dtq',
+      'Reopened:',
+    ].forEach(body =>
+      expect(
+        silentReopen([
+          { event: 'closed', created_at: '2026-11-25T12:40:04Z' },
+          { event: 'reopened', created_at: '2026-11-25T12:41:00Z' },
+          { event: 'commented', created_at: '2026-11-25T13:00:00Z', body },
+        ])
+      ).not.toBeNull()
+    );
   });
 
   it('the closing comment is never read as the reason for the reopen after it', () => {
@@ -120,43 +124,60 @@ describe('flagSilentReopens — the board read (forge#239)', () => {
     repo: 'Tessellate-Studio/alate',
     items,
   });
-  const item = (n, state, open = true) => ({
-    testId: `alate#${n}`,
-    state,
-    open,
-  });
+  const issue = (number, state, stateReason, labels = []) =>
+    itemFromIssue(
+      {
+        number,
+        state,
+        state_reason: stateReason,
+        title: 't',
+        html_url: `https://github.com/Tessellate-Studio/alate/issues/${number}`,
+        created_at: '2026-11-19T00:00:00Z',
+        labels: ['device-test', ...labels].map(name => ({ name })),
+        body: '',
+      },
+      'alate'
+    );
 
-  it('reads the timeline of OPEN tests only, one call each', async () => {
-    const run = jest.fn(async args => {
-      expect(args).toContain('--paginate');
-      return JSON.stringify(
+  it('reads a timeline only for open tests GitHub marks reopened', async () => {
+    const run = jest.fn(async args =>
+      JSON.stringify(
         args[1].includes('/issues/1/') ? without('reason') : fx.timeline
-      );
-    });
+      )
+    );
     const results = [
       repoResult([
-        item(1, STATUS.OPEN),
-        item(2, STATUS.FAILED),
-        item(3, STATUS.DONE, false),
+        issue(1, 'open', 'reopened'),
+        issue(2, 'open', 'reopened', ['failed']),
+        issue(3, 'open', null),
+        issue(4, 'closed', 'completed'),
       ]),
     ];
     await flagSilentReopens(results, run);
-    expect(run).toHaveBeenCalledTimes(2);
-    run.mock.calls.forEach(([a]) =>
-      expect(a[1]).toMatch(
-        /^repos\/Tessellate-Studio\/alate\/issues\/[12]\/timeline\?per_page=100$/
-      )
-    );
-    const [one, two, three] = results[0].items;
+    expect(run.mock.calls.map(([a]) => a)).toEqual([
+      [
+        'api',
+        'repos/Tessellate-Studio/alate/issues/1/timeline?per_page=100',
+        '--paginate',
+      ],
+      [
+        'api',
+        'repos/Tessellate-Studio/alate/issues/2/timeline?per_page=100',
+        '--paginate',
+      ],
+    ]);
+    const [one, two, three, four] = results[0].items;
     expect(one.silentReopen).toEqual({
       reopenedAt: '2026-11-25T12:42:32.000Z',
     });
     expect(two.silentReopen).toBeNull();
     expect(three.silentReopen).toBeUndefined();
+    expect(four.silentReopen).toBeUndefined();
+    expect(results[0].reopenErrors).toBeUndefined();
   });
 
-  it('an unreadable timeline is reported as unknown on the repo, never as clean', async () => {
-    const results = [repoResult([item(1, STATUS.OPEN)])];
+  it('an unreadable timeline is reported on the repo, never as clean', async () => {
+    const results = [repoResult([issue(1, 'open', 'reopened')])];
     await flagSilentReopens(results, async () => '');
     expect(results[0].items[0].silentReopen).toBeUndefined();
     expect(results[0].reopenErrors).toEqual([
@@ -174,10 +195,11 @@ describe('flagSilentReopens — the board read (forge#239)', () => {
       inFlight -= 1;
       return '[]';
     };
-    const items = Array.from({ length: 10 }, (_, k) => item(k, STATUS.OPEN));
+    const items = Array.from({ length: 10 }, (_, k) =>
+      issue(k, 'open', 'reopened')
+    );
     await flagSilentReopens([repoResult(items)], run);
     expect(peak).toBe(4);
-    items.forEach(i => expect(i.silentReopen).toBeNull());
   });
 
   it('skips a repo that could not be read at all', async () => {

@@ -26,6 +26,7 @@ const {
   slugRepo,
   parseClaim,
   CLAIM_LABEL,
+  mapWithLimit,
 } = require(path.join(
   __dirname,
   '..',
@@ -353,6 +354,10 @@ function itemFromIssue(issue, repoKey) {
     state,
     open,
 
+    // GitHub sets state_reason `reopened` on an open issue that was closed
+    // before; only those can carry a reopen with no reason (forge#239).
+    reopened: open && issue.state_reason === 'reopened',
+
     // The id exists at creation and never changes — the thing a comment id
     // could not be, since a comment had to be posted before it had one.
     testId: `${repoKey}#${issue.number}`,
@@ -467,90 +472,60 @@ function isStaleAgentItem(item, now = Date.now()) {
 }
 
 /**
- * A reopen's reason is a comment that starts with `Reopened` (workflows.md →
- * "Keeping a test true"). The marker, not the timing, is what counts: a
- * reason added later, in answer to the board's flag, clears it, while the
- * drain results and remarks that follow a reopen never do (on alate#1974
- * those came hours and days later and explained nothing). "Reopen with
- * comment" posts the comment just before the reopen event, so a reason up to
- * REOPEN_REASON_LEAD_MS before the reopen counts too.
+ * A reopen's reason is a comment starting `Reopened:` and some text
+ * (workflows.md → "Keeping a test true"). The marker, not the timing, counts:
+ * a reason posted before the reopen or later in answer to the flag clears it;
+ * the drain results that follow a reopen, and a comment asking "Reopened
+ * why?", never do.
  */
-const REOPEN_REASON = /^\s*reopened\b/i;
-const REOPEN_REASON_LEAD_MS = 2 * 60 * 1000;
+const REOPEN_REASON = /^\s*reopened:\s*\S/i;
 
 /**
  * Was this test's LAST reopen left without a reason? (forge#239)
  *
- * Without one, every later drain reads the open test as somebody's pending
- * decision (alate#1974 sat open eleven days). A reason is a `Reopened…`
- * comment after the last close (by position and by time, so a closing
- * comment that shares the close's second never counts). `timeline` is the
- * REST issue timeline, oldest first. Returns `{ reopenedAt }` for an
- * unexplained reopen, else null.
+ * `timeline` is the REST issue timeline, oldest first. The reason must come
+ * after the last close (a comment sharing the close's second does not).
+ * Returns `{ reopenedAt }`, else null.
  */
 function silentReopen(timeline) {
   const entries = Array.isArray(timeline) ? timeline : [];
   const at = entry => Date.parse(entry && entry.created_at);
-  const lastIndex = (list, event) =>
-    list.reduce(
-      (last, entry, index) => (entry && entry.event === event ? index : last),
-      -1
-    );
+  const events = entries.map(entry => entry && entry.event);
 
-  const reopenIdx = lastIndex(entries, 'reopened');
+  const reopenIdx = events.lastIndexOf('reopened');
   if (reopenIdx === -1 || Number.isNaN(at(entries[reopenIdx]))) {
     return null;
   }
   const reopenedAt = at(entries[reopenIdx]);
-  const closeIdx = lastIndex(entries.slice(0, reopenIdx), 'closed');
+  const closeIdx = events.lastIndexOf('closed', reopenIdx);
   const closedAt = closeIdx === -1 ? -Infinity : at(entries[closeIdx]);
 
   const explained = entries.some(
-    (entry, index) =>
-      index > closeIdx &&
+    entry =>
       entry.event === 'commented' &&
       at(entry) > closedAt &&
-      at(entry) >= reopenedAt - REOPEN_REASON_LEAD_MS &&
       REOPEN_REASON.test(entry.body || '')
   );
   return explained ? null : { reopenedAt: new Date(reopenedAt).toISOString() };
-}
-
-/** Run `fn` over `list` with at most `limit` calls in flight. */
-async function mapLimit(list, limit, fn) {
-  let next = 0;
-  const worker = async () => {
-    while (next < list.length) {
-      const index = next;
-      next += 1;
-      await fn(list[index]);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, list.length) }, worker)
-  );
 }
 
 /** Timeline reads in flight at once: dtq shares GitHub with the device read. */
 const REOPEN_READ_LIMIT = 4;
 
 /**
- * Mark every OPEN test whose last reopen has no reason (`item.silentReopen`).
- *
- * One timeline read per open test, at most REOPEN_READ_LIMIT at a time, and
- * only for the board (`dtq`), never the SessionStart hook: the list endpoint
- * carries no reopen history, so there is no cheaper way to tell which open
- * tests were ever closed. Closed tests are never read. A timeline that cannot
- * be read goes on the repo's `reopenErrors`, which marks the board
- * incomplete, never a clean result. `run` is for tests.
+ * Mark every reopened open test whose last reopen has no reason
+ * (`item.silentReopen`). Only tests the list payload marks `reopened` are
+ * read, one timeline each, so the usual board costs no extra request. A
+ * timeline that cannot be read goes on the repo's `reopenErrors`, which marks
+ * the board incomplete, never clean. `run` is for tests.
  */
 async function flagSilentReopens(results, run = gh) {
   const work = results
     .filter(result => !result.error && Array.isArray(result.items))
     .flatMap(result =>
-      result.items.filter(item => item.open).map(item => ({ result, item }))
+      result.items.filter(item => item.reopened).map(item => ({ result, item }))
     );
-  await mapLimit(work, REOPEN_READ_LIMIT, async ({ result, item }) => {
+  await mapWithLimit(work, REOPEN_READ_LIMIT, async ({ result, item }) => {
     const number = item.testId.split('#')[1];
     try {
       const raw = await run([
@@ -560,10 +535,9 @@ async function flagSilentReopens(results, run = gh) {
       ]);
       item.silentReopen = silentReopen(parseGh(raw, `${item.testId} timeline`));
     } catch (error) {
-      result.reopenErrors = [
-        ...(result.reopenErrors || []),
-        `${item.testId}: ${error.message || String(error)}`,
-      ];
+      (result.reopenErrors = result.reopenErrors || []).push(
+        `${item.testId}: ${error.message || String(error)}`
+      );
     }
   });
   return results;
