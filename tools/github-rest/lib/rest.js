@@ -66,6 +66,7 @@ function pullShape(p) {
     body: p.body || '',
     labels: labelsOf(p),
     headRefOid: p.head && p.head.sha,
+    baseRefOid: p.base && p.base.sha,
     headRefName: p.head && p.head.ref,
     baseRefName: p.base && p.base.ref,
     mergeable: p.mergeable,
@@ -167,6 +168,7 @@ function newestByName(runs) {
  */
 function prChecks(run, repo, pr, sha) {
   const ref = `repos/${repo}/commits/${sha || `refs/pull/${pr}/head`}`;
+
   // Both reads start before either is awaited: with an async runner they
   // overlap, which matters to checks-gate's polling loop.
   const runsRead = run([
@@ -305,6 +307,7 @@ function listIssues(run, repo, { state = 'all', labels = [] } = {}) {
       '--paginate',
       `repos/${repo}/issues?state=${state}&per_page=100${label}`,
       '--jq',
+
       // Only the fields the shape keeps, and no pull requests (the endpoint
       // serves both): `wi new` reads every open issue to dedupe.
       '.[] | select(.pull_request | not) | {number, title, body, state, labels, html_url}',

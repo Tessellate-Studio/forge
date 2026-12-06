@@ -259,9 +259,15 @@ describe('classifyFiles', () => {
       'src/util.spec.ts',
       'README.md',
       'LICENSE',
+      '.github/dependabot.yml',
       '.github/workflows/ci.yml',
     ]);
-    expect(files.production).toEqual(['src/screens/Account.tsx']);
+
+    // A workflow is code (forge#146); other .github files stay docs.
+    expect(files.production).toEqual([
+      'src/screens/Account.tsx',
+      '.github/workflows/ci.yml',
+    ]);
     expect(files.test).toEqual([
       'src/__tests__/Account.test.tsx',
       'src/util.spec.ts',
@@ -269,8 +275,16 @@ describe('classifyFiles', () => {
     expect(files.doc).toEqual([
       'README.md',
       'LICENSE',
-      '.github/workflows/ci.yml',
+      '.github/dependabot.yml',
     ]);
+  });
+
+  it('counts a version-only manifest apart, as release metadata (forge#146)', () => {
+    const files = classifyFiles(['src/fix.js', '.claude-plugin/plugin.json'], {
+      '.claude-plugin/plugin.json': 'version-only',
+    });
+    expect(files.production).toEqual(['src/fix.js']);
+    expect(files.release).toEqual(['.claude-plugin/plugin.json']);
   });
 
   it('normalises windows separators and leading ./', () => {
@@ -365,5 +379,119 @@ describe('summariseChecks', () => {
     ]);
     expect(got.status).toBe('pass');
     expect(got.detail).toBe('2/2 checks concluded success');
+  });
+});
+
+// forge#146: three honest PR shapes were refused for reasons about the gate.
+// Each loosening has its refuse-side test next to it.
+describe('judging a manifest by what moved inside it (forge#146)', () => {
+  const { jsonChangeKind, isWorkflowPath } = require('../lib/route');
+  const pkg = extra =>
+    JSON.stringify({
+      name: 'x',
+      version: '1.0.0',
+      scripts: { test: 'jest' },
+      dependencies: { a: '1.0.0' },
+      ...extra,
+    });
+
+  it.each([
+    ['a version bump', pkg(), pkg({ version: '1.0.1' }), 'version-only'],
+    ['a scripts edit', pkg(), pkg({ scripts: { test: 'jest -i' } }), 'other'],
+    [
+      'a dependency bump',
+      pkg(),
+      pkg({ dependencies: { a: '2.0.0' } }),
+      'dependencies',
+    ],
+    [
+      'a new devDependency',
+      pkg(),
+      pkg({ devDependencies: { b: '1' } }),
+      'dependencies',
+    ],
+    [
+      'an overrides edit',
+      pkg(),
+      pkg({ overrides: { c: '1' } }),
+      'dependencies',
+    ],
+    [
+      'version AND dependency',
+      pkg(),
+      pkg({ version: '2', dependencies: {} }),
+      'dependencies',
+    ],
+    [
+      'reformatting only',
+      pkg(),
+      JSON.stringify(JSON.parse(pkg()), null, 2),
+      'none',
+    ],
+    ['a new file', null, pkg(), 'other'],
+    ['an unread side', undefined, pkg(), 'unknown'],
+    ['broken JSON', pkg(), '{', 'unknown'],
+  ])('%s → %s', (_label, before, after, kind) => {
+    expect(jsonChangeKind(before, after)).toBe(kind);
+  });
+
+  it("reads a lockfile's version-only bump, and its tree as dependencies", () => {
+    const lock = (v, dep = '1') =>
+      JSON.stringify({
+        name: 'x',
+        version: v,
+        packages: { '': { version: v }, 'node_modules/a': { version: dep } },
+      });
+    expect(jsonChangeKind(lock('1'), lock('2'))).toBe('version-only');
+    expect(jsonChangeKind(lock('1'), lock('1', '2'))).toBe('dependencies');
+  });
+
+  it('clears a package.json only when it was read and no dependency moved', () => {
+    expect(
+      detectDependencyChanges(['package.json'], { 'package.json': 'other' })
+    ).toEqual({ manifestChanged: false, lockfileChanged: false });
+
+    // Refuse side: unread, unknown or a real dependency change stays strict.
+    for (const kind of [undefined, 'unknown', 'dependencies']) {
+      expect(
+        detectDependencyChanges(['package.json'], { 'package.json': kind })
+          .manifestChanged
+      ).toBe(true);
+    }
+
+    // A manifest no one reads the contents of is judged by path, as before.
+    expect(
+      detectDependencyChanges(['ios/Podfile'], { 'ios/Podfile': 'other' })
+        .manifestChanged
+    ).toBe(true);
+  });
+
+  it('merges a fix that carries a version bump alongside', () => {
+    const files = classifyFiles(['src/fix.js', '.claude-plugin/plugin.json'], {
+      '.claude-plugin/plugin.json': 'version-only',
+    });
+    const verdict = at({
+      diff: {
+        productionFiles: files.production,
+        releaseFiles: files.release,
+      },
+    });
+    expect(verdict.route).toBe('4a');
+    expect(checkNamed(verdict, 'single-production-file').evidence).toMatch(
+      /1 version-only ignored/
+    );
+  });
+
+  it('sends a CI workflow change to a human, by name', () => {
+    expect(isWorkflowPath('.github/workflows/ci.yml')).toBe(true);
+    expect(isWorkflowPath('.github/dependabot.yml')).toBe(false);
+    const verdict = at({
+      diff: { productionFiles: ['.github/workflows/ci.yml'] },
+    });
+    expect(verdict.route).toBe('4b');
+    expect(checkNamed(verdict, 'workflow-path')).toMatchObject({
+      status: 'fail',
+      evidence: expect.stringMatching(/CI workflow changes go to a human/),
+    });
   });
 });

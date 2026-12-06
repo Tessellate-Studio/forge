@@ -66,6 +66,98 @@ function normalise(rawPath) {
 }
 
 /**
+ * Fields of a JSON manifest that ARE its dependencies (forge#146). A change to
+ * any of them is a dependency change whatever else the edit did; a change to
+ * none of them (a `scripts` fix, a description) is not one. Judging the file
+ * by its path refused loom#141, a one-line script fix.
+ */
+const DEPENDENCY_FIELDS = new Set([
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+  'bundledDependencies',
+  'bundleDependencies',
+  'overrides',
+  'resolutions',
+  'engines',
+  'packageManager',
+]);
+
+/** JSON files whose contents the caller reads, so a change to one is judged
+ *  by what moved inside it rather than by its path. */
+const CONTENT_JUDGED =
+  /(^|\/)(package\.json|package-lock\.json|\.claude-plugin\/plugin\.json)$/i;
+
+function isContentJudged(rawPath) {
+  return CONTENT_JUDGED.test(normalise(rawPath));
+}
+
+/** A manifest with its release version taken out: the root `version`, and a
+ *  lockfile's copy of it under `packages[""]`. */
+function withoutVersion(json) {
+  const copy = { ...json };
+  delete copy.version;
+  if (copy.packages && copy.packages['']) {
+    const root = { ...copy.packages[''] };
+    delete root.version;
+    copy.packages = { ...copy.packages, '': root };
+  }
+  return copy;
+}
+
+/**
+ * What changed inside a JSON manifest between base and head (forge#146).
+ *
+ * - 'version-only': only the release version moved. forge's [enforced]
+ *   every-PR bump made every forge fix two production files (forge#110).
+ * - 'dependencies': a dependency field (or a lockfile's tree) changed.
+ * - 'other': something else changed (scripts, metadata), or the file is new
+ *   or deleted.
+ * - 'none': no change once parsed (whitespace, key order).
+ * - 'unknown': unread or unparseable. Callers read it as a dependency change;
+ *   it is never a pass.
+ *
+ * @param {string|null|undefined} before text at base; null = absent there
+ * @param {string|null|undefined} after  text at head; null = absent there
+ */
+function jsonChangeKind(before, after) {
+  if (before === undefined || after === undefined) {
+    return 'unknown';
+  }
+  if (before === null || after === null) {
+    return 'other';
+  }
+  let a;
+  let b;
+  try {
+    a = JSON.parse(before);
+    b = JSON.parse(after);
+  } catch {
+    return 'unknown';
+  }
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+    return 'unknown';
+  }
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  const changed = [...keys].filter(
+    k => JSON.stringify(a[k]) !== JSON.stringify(b[k])
+  );
+  if (changed.length === 0) {
+    return 'none';
+  }
+  if (changed.some(k => DEPENDENCY_FIELDS.has(k))) {
+    return 'dependencies';
+  }
+  if (JSON.stringify(withoutVersion(a)) === JSON.stringify(withoutVersion(b))) {
+    return 'version-only';
+  }
+
+  // A lockfile's `packages` IS its dependency tree.
+  return changed.includes('packages') ? 'dependencies' : 'other';
+}
+
+/**
  * Which conditions an automation is judged on (forge#86).
  *
  * Every source gets every condition unless it is named here, and an unknown
@@ -149,38 +241,65 @@ function isNonCodePath(path) {
   return (
     /\.mdx?$/i.test(path) ||
     /(^|\/)LICENSE(\.[a-z]+)?$/i.test(path) ||
-    path.startsWith('.github/')
+    (path.startsWith('.github/') && !isWorkflowPath(path))
   );
 }
 
-/** @returns {{production: string[], test: string[], doc: string[]}} */
-function classifyFiles(paths) {
+/**
+ * A CI workflow is code: it decides what gates every merge (forge#146). It
+ * used to count as a doc, so a workflow-only PR had zero production files and
+ * was refused for a reason that did not describe it. It now counts, and
+ * condition 8 sends it to a human by name.
+ */
+function isWorkflowPath(rawPath) {
+  return /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(normalise(rawPath));
+}
+
+/**
+ * @param {string[]} paths
+ * @param {Object<string,string>} [kinds] path → jsonChangeKind for the
+ *        content-judged manifests the caller read. A version-only change is
+ *        release metadata, counted apart like docs (forge#146).
+ * @returns {{production: string[], test: string[], doc: string[], release: string[]}}
+ */
+function classifyFiles(paths, kinds = {}) {
   const production = [];
   const test = [];
   const doc = [];
+  const release = [];
   for (const rawPath of paths || []) {
     const path = normalise(rawPath);
     if (isTestPath(path)) {
       test.push(path);
     } else if (isNonCodePath(path)) {
       doc.push(path);
+    } else if (kinds[path] === 'version-only' || kinds[path] === 'none') {
+      release.push(path);
     } else {
       production.push(path);
     }
   }
-  return { production, test, doc };
+  return { production, test, doc, release };
 }
 
-/** @returns {{manifestChanged: boolean, lockfileChanged: boolean}} */
-function detectDependencyChanges(paths) {
+/**
+ * @param {string[]} paths production paths
+ * @param {Object<string,string>} [kinds] path → jsonChangeKind. A content-
+ *        judged manifest is a dependency change unless it was read and no
+ *        dependency field moved ('other'); unread stays strict.
+ * @returns {{manifestChanged: boolean, lockfileChanged: boolean}}
+ */
+function detectDependencyChanges(paths, kinds = {}) {
   let manifestChanged = false;
   let lockfileChanged = false;
   for (const rawPath of paths || []) {
-    const base = normalise(rawPath).split('/').pop().toLowerCase();
+    const path = normalise(rawPath);
+    const base = path.split('/').pop().toLowerCase();
+    const cleared = isContentJudged(path) && kinds[path] === 'other';
     if (LOCKFILES.has(base)) {
-      lockfileChanged = true;
+      lockfileChanged = lockfileChanged || !cleared;
     } else if (MANIFESTS.has(base)) {
-      manifestChanged = true;
+      manifestChanged = manifestChanged || !cleared;
     }
   }
   return { manifestChanged, lockfileChanged };
@@ -410,9 +529,10 @@ function checkSingleProductionFile(state) {
     return { status: 'unknown', evidence: 'no file list observed' };
   }
   const count = diff.productionFiles.length;
+  const release = (diff.releaseFiles || []).length;
   const ignored = `${(diff.testFiles || []).length} test, ${
     (diff.docFiles || []).length
-  } doc ignored`;
+  } doc${release ? `, ${release} version-only` : ''} ignored`;
   return count === 1
     ? { status: 'pass', evidence: `1 production file (${ignored})` }
     : {
@@ -530,6 +650,28 @@ function checkDataIntegrityPath(state) {
     : { status: 'pass', evidence: 'no sync, persistence or migration path' };
 }
 
+/**
+ * 8. CI WORKFLOW PATHS (forge#146). A workflow change alters what gates every
+ *    later merge, so merging one unattended is the gate approving a change to
+ *    itself. It goes to a human, by name, as condition 7 does for data paths
+ *    (alate also holds these PRs for an adversarial read).
+ */
+function checkWorkflowPath(state) {
+  const diff = state.diff;
+  if (!diff || !Array.isArray(diff.productionFiles)) {
+    return { status: 'unknown', evidence: 'no file list observed' };
+  }
+  const hits = diff.productionFiles.filter(isWorkflowPath);
+  return hits.length
+    ? {
+        status: 'fail',
+        evidence: `${hits
+          .slice(0, 3)
+          .join(', ')} — CI workflow changes go to a human`,
+      }
+    : { status: 'pass', evidence: 'no CI workflow path' };
+}
+
 const CONDITIONS = [
   { name: 'input-integrity', evaluate: checkInputIntegrity },
   { name: 'ci-green', evaluate: checkCi },
@@ -539,6 +681,7 @@ const CONDITIONS = [
   { name: 'declare-vs-shape', evaluate: checkDeclarationAgainstShape },
   { name: 'device-verified', evaluate: checkDeviceVerification },
   { name: 'data-integrity-path', evaluate: checkDataIntegrityPath },
+  { name: 'workflow-path', evaluate: checkWorkflowPath },
 ];
 
 /**
@@ -569,6 +712,9 @@ module.exports = {
   summariseChecks,
   classifyFiles,
   detectDependencyChanges,
+  jsonChangeKind,
+  isContentJudged,
+  isWorkflowPath,
   isRevertOfAutoFix,
   CONDITIONS,
   SOURCE_PROFILES,

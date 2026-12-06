@@ -36,4 +36,34 @@ async function readFiles(gh, repo, pr) {
   }
 }
 
-module.exports = { readCi, readFiles };
+/**
+ * A file's text at a commit: the string, null when the file does not exist
+ * there (HTTP 404), undefined when it could not be read. route.js treats
+ * undefined as the strict answer, so a failed read never loosens the gate.
+ */
+async function readContent(gh, repo, path, ref) {
+  if (!ref) {
+    return undefined;
+  }
+  const result = await gh([
+    'api',
+    `repos/${repo}/contents/${path
+      .split('/')
+      .map(encodeURIComponent)
+      .join('/')}?ref=${ref}`,
+    '--jq',
+    '.content',
+  ]);
+  if (!result.ok) {
+    return /HTTP 404|Not Found/i.test(result.stderr || '') ? null : undefined;
+  }
+  try {
+    return Buffer.from(result.stdout.replace(/\s/g, ''), 'base64').toString(
+      'utf8'
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+module.exports = { readCi, readFiles, readContent };
