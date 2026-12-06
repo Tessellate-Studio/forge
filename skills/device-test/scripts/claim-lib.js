@@ -35,8 +35,10 @@
 // `--device` and was on the Pixel; nothing read it. Such a claim holds the
 // adb handset, the same safe default deviceFor takes for an unknown name.
 //
-// It is advisory, not enforced — nothing can stop a raw `adb` command. It
-// removes the ambiguity, which is what actually went wrong.
+// ENFORCED since forge#237 (2026-12-06): hooks/adb-guard.mjs refuses a
+// phone-changing adb command unless this session holds a live claim on the
+// phone, by this file's rule. A session that never claimed drove the Pixel
+// under a live drain's claim; accuracy alone had not stopped it.
 
 /** No touch for this long and a device claim reads as SILENT: the board says
  *  so, and a `--force` takeover posted after it retires the claim. It does

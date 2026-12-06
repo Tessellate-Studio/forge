@@ -337,7 +337,9 @@ untested for no stated reason.
    way round: a closed test drops out of the lock, and the moment you hold no
    claim on an open test the phone reads free.
 
-   It is advisory — nothing stops a raw `adb` command. It exists because two
+   The `adb-guard` hook refuses any phone-changing adb command from a session
+   that holds no live claim on that phone ("Claiming the device" in
+   workflows.md), so claim before the first tap. The claim exists because two
    sessions drove the same handset on 2026-09-01, and again on **2026-09-07**,
    when a nested drain that had not claimed yet was indistinguishable from no
    drain at all, a replacement was launched into the gap, and the two
