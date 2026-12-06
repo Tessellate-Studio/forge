@@ -832,8 +832,9 @@ sessions alike.
 - **`wip scan` is the other half.** The board can only show what it was told,
   so unclaimed work looks like no work. `scan` lists items that moved recently
   with no claim — it reports, never auto-claims.
-- **It is advisory.** A claim that also names a phone (`--device`) is the
-  device lock — see "Claiming the device" below. There is no separate 🔒
+- **It is advisory** for work items. A claim that also names a phone
+  (`--device`) is the device lock, and that one is enforced — see "Claiming
+  the device" below. There is no separate 🔒
   claim any more.
 
 Format, lifecycle and the reasoning behind every threshold live with the code —
@@ -1730,8 +1731,30 @@ unreadable one.
     survives the process tree.
   - **Two claims seconds apart are not simultaneous — the lower comment id
     holds the phone** (rule 1), and the later one releases and stands down.
-- **It is advisory.** Nothing can stop a raw `adb` command, and it is not
-  trying to. It removes the ambiguity, which is the part that actually failed.
+- **The hook enforces it** (forge#237, 2026-12-06). `hooks/adb-guard.mjs`
+  refuses any Bash or PowerShell command that **changes** a phone (`adb shell
+  input`, `pm clear`, `am start`, `am force-stop`, `monkey`, `install`,
+  `uninstall`, `push`, `settings put`, `svc`, `cmd …`, `tap-label.js`,
+  `maestro test`; anything on the phone not known to be read-only) unless
+  **this session** holds a live claim on that phone, by the same rule `dtq`
+  and `wip claim --device` use. A free phone is not yours: claim first.
+  Read-only adb (`devices`, `logcat`, `dumpsys`, `screencap`, `uiautomator
+  dump`, `getprop`, `pidof`, `settings get`, `pm list`, `pull`) and
+  emulators need no claim.
+  - **"This session"** is the session id every claim records (`claude
+    --resume <id>`), a drain's `--holder` claim included, so nothing extra
+    is set. A nested drain shares its parent's id: the hook keeps sessions
+    apart, and two drains inside one session are still kept apart by rule 1.
+  - **Unreadable claims refuse** (fail closed). A refusal always re-reads;
+    a read is reused for 20 s only to allow, so a tap loop does not hammer
+    GitHub and a claim posted seconds ago is seen at once.
+  - **Emergency override:** the owner starts Claude Code with
+    `FORGE_ADB_GUARD=off` in its environment. It cannot be set from inside a
+    command, and every command it lets through is appended to
+    `~/.claude/forge-adb-guard.log`.
+  - **What it cannot see:** adb reached through a variable (`$ADB shell …`)
+    or from inside a script other than `tap-label.js`. The claim rule still
+    applies there; the hook just cannot check it.
 
 ## Docs stay lean — shipped items collapse to a one-line tombstone
 

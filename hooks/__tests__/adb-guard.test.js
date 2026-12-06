@@ -1,0 +1,328 @@
+// The adb guard (forge#237): a session may change a phone over adb only while
+// it holds a live device claim on it. Classifier first, then the decision on
+// real parsed claims (the same claimBody/parseClaim round trip claim-lib's
+// tests use), then the hook entry point end to end.
+
+const { execFileSync } = require('child_process');
+const path = require('path');
+
+const {
+  phoneChanges,
+  connectedSerials,
+  targetDevice,
+  decide,
+} = require('../lib/adb-guard');
+const { deviceFor } = require('../../skills/device-test/scripts/claim-lib');
+const { claimBody, parseClaim } = require('../../tools/work-claim/lib/claim');
+
+const changes = cmd => phoneChanges(cmd).length > 0;
+
+describe('which commands change a phone', () => {
+  it.each([
+    'adb shell input tap 540 1200',
+    'adb -s 804KPSL1724518 shell input text hello',
+    'adb shell "input keyevent 4"',
+    'adb shell pm clear com.tessellate.alate.preview',
+    'adb shell am start -a android.intent.action.SEND -t text/plain',
+    'adb shell am force-stop com.tessellate.alate',
+    'adb shell monkey -p com.tessellate.alate 1',
+    'adb install -r app.apk',
+    'adb uninstall com.tessellate.alate',
+    'adb shell settings put global airplane_mode_on 1',
+    'adb shell svc wifi disable',
+    'adb shell cmd connectivity airplane-mode enable',
+    'adb shell',
+    'adb reboot',
+    'adb push seed.json /sdcard/',
+    'adb shell sh -c "input tap 1 2"',
+    'adb shell run-as com.tessellate.alate rm -rf files',
+    'adb shell "dumpsys window | grep x; input tap 1 2"',
+    'node skills/device-test/scripts/tap-label.js "Re-check"',
+    'node "${CLAUDE_PLUGIN_ROOT}/skills/device-test/scripts/tap-label.js" "Bought it" --allow-destructive',
+    'maestro test flow.yaml',
+  ])('changes: %s', cmd => {
+    expect(changes(cmd)).toBe(true);
+  });
+
+  it.each([
+    'adb devices',
+    'adb logcat -d | grep -c "FATAL EXCEPTION"',
+    'adb shell dumpsys package com.tessellate.alate | grep versionName',
+    'adb exec-out screencap -p > shot.png',
+    'adb shell screencap -p /sdcard/s.png',
+    'adb shell uiautomator dump /sdcard/ui.xml',
+    'adb shell getprop ro.build.version.release',
+    'adb shell pidof com.tessellate.alate',
+    'adb shell settings get global airplane_mode_on',
+    'adb shell pm list packages',
+    'adb pull /sdcard/ui.xml',
+    'adb wait-for-device',
+    'adb -s 804KPSL1724518 shell "dumpsys activity activities | grep mResumedActivity"',
+    'node tap-label.js "Re-check" --dry-run',
+    'git log --grep adb',
+    'echo "adb shell input tap 1 2"',
+    'gh api repos/x/y/issues -f body="run adb shell pm clear first"',
+  ])('reads only: %s', cmd => {
+    expect(changes(cmd)).toBe(false);
+  });
+
+  it('reads a chained command: one mutating part is enough', () => {
+    expect(changes('adb devices && adb shell input tap 1 2')).toBe(true);
+    expect(changes('adb devices; adb shell input tap 1 2')).toBe(true);
+    expect(changes('adb logcat -d || adb shell pm clear x')).toBe(true);
+  });
+
+  it('sees inside $( ) and backticks, even inside double quotes', () => {
+    expect(changes('x="$(adb shell input tap 1 2)"')).toBe(true);
+    expect(changes('x=`adb shell input tap 1 2`')).toBe(true);
+    expect(
+      changes(
+        'cur="$(adb shell dumpsys activity activities | grep -o x | head -1)"'
+      )
+    ).toBe(false);
+  });
+
+  it('sees the drain helpers that wrap adb in a shell function', () => {
+    expect(
+      changes('tap()  { need_app || return 1; adb shell input tap "$1" "$2"; }')
+    ).toBe(true);
+  });
+
+  it('reads PowerShell syntax', () => {
+    expect(changes('& adb -s 804KPSL1724518 shell input tap 1 2')).toBe(true);
+    expect(
+      changes(
+        "& 'C:\\platform-tools\\adb.exe' shell pm clear com.tessellate.alate"
+      )
+    ).toBe(true);
+    expect(changes('adb.exe shell input tap 1 2; Start-Sleep 1')).toBe(true);
+    expect(changes('& adb devices | Select-String device')).toBe(false);
+  });
+
+  it('ignores text in heredocs and PowerShell here-strings (commit messages, PR bodies)', () => {
+    expect(
+      changes(
+        "git commit -F - <<'EOF'\nfix: refuse adb shell input without a claim\nEOF"
+      )
+    ).toBe(false);
+    expect(
+      changes("git commit -m @'\nrefuse adb shell pm clear without a claim\n'@")
+    ).toBe(false);
+  });
+
+  it('reads the serial a command names', () => {
+    expect(phoneChanges('adb -s ABC shell input tap 1 2')[0].serial).toBe(
+      'ABC'
+    );
+    expect(
+      phoneChanges('ANDROID_SERIAL=XYZ adb shell input tap 1 2')[0].serial
+    ).toBe('XYZ');
+    expect(
+      phoneChanges('node tap-label.js "Done" --device QQQ')[0].serial
+    ).toBe('QQQ');
+    expect(phoneChanges('adb shell input tap 1 2')[0].serial).toBeNull();
+  });
+});
+
+describe('which phone a change reaches', () => {
+  const pixel = deviceFor('pixel');
+
+  it('maps the Pixel serial, an unnamed single device, and an unknown serial to the Pixel', () => {
+    expect(targetDevice({ serial: '804KPSL1724518' })).toBe(pixel);
+    expect(targetDevice({ serial: null }, ['804KPSL1724518'])).toBe(pixel);
+    expect(targetDevice({ serial: null }, [])).toBe(pixel);
+    expect(targetDevice({ serial: 'SOMETHINGNEW' })).toBe(pixel);
+  });
+
+  it('needs no claim for an emulator', () => {
+    expect(targetDevice({ serial: 'emulator-5554' })).toBeNull();
+    expect(targetDevice({ serial: null, emulator: true })).toBeNull();
+    expect(targetDevice({ serial: null }, ['emulator-5554'])).toBeNull();
+  });
+
+  it('reads adb devices output', () => {
+    expect(
+      connectedSerials(
+        'List of devices attached\n804KPSL1724518\tdevice\nX\toffline\n\n'
+      )
+    ).toEqual(['804KPSL1724518']);
+  });
+});
+
+describe('whether this session may change the phone', () => {
+  const NOW = Date.parse('2026-12-06T08:05:00Z');
+  const minutesAgo = m => new Date(NOW - m * 60000).toISOString();
+  beforeEach(() => jest.useFakeTimers().setSystemTime(NOW));
+  afterEach(() => jest.useRealTimers());
+
+  let nextId = 9000000000;
+  const claim = (over = {}) => {
+    const id = over.id || nextId++;
+    const parsed = parseClaim({
+      id,
+      html_url: `https://github.com/Tessellate-Studio/alate/issues/2286#issuecomment-${id}`,
+      body: claimBody({
+        heldBy: over.heldBy || 'drain-f4a9',
+        sessionId: over.sessionId || 'drain-session',
+        host: 'spectre',
+        worktree: null,
+        branch: 'master',
+        device: 'device' in over ? over.device : 'pixel',
+        at: minutesAgo(over.age || 10),
+        lastTouch: minutesAgo(over.idle === undefined ? 1 : over.idle),
+        waitingOn: over.waitingOn,
+        held: over.held,
+      }),
+    });
+    return { ...parsed, testId: over.testId || 'alate#2286' };
+  };
+  const pixel = deviceFor('pixel');
+  const read = claims => ({ claims, errors: [] });
+
+  it('refuses when another session holds the phone, and names it', () => {
+    const v = decide(read([claim()]), pixel, ['other-session']);
+    expect(v.allow).toBe(false);
+    expect(v.reason).toBe('held');
+    expect(v.message).toMatch(/drain-f4a9/);
+    expect(v.message).toMatch(/alate#2286/);
+    expect(v.message).toMatch(/last touch 1m ago/);
+    expect(v.message).toMatch(/wip claim <repo>#<n> --device pixel/);
+  });
+
+  it('refuses while the holder is waiting on a human: that claim still holds', () => {
+    const v = decide(
+      read([claim({ waitingOn: 'human — sign in', idle: 40 })]),
+      pixel,
+      ['other-session']
+    );
+    expect(v.allow).toBe(false);
+    expect(v.reason).toBe('held');
+    expect(v.message).toMatch(/waiting on human/);
+  });
+
+  it('refuses a silent drain claim too: silence is not release (forge#233)', () => {
+    const v = decide(read([claim({ idle: 90 })]), pixel, ['other-session']);
+    expect(v.reason).toBe('held');
+  });
+
+  it('allows the session that holds the claim, a drain --holder claim included', () => {
+    expect(decide(read([claim()]), pixel, ['drain-session'])).toEqual({
+      allow: true,
+    });
+  });
+
+  it('matches on either session id the hook knows', () => {
+    expect(
+      decide(read([claim()]), pixel, [undefined, 'drain-session']).allow
+    ).toBe(true);
+  });
+
+  it('refuses a free phone nobody has claimed: free is not mine (the 2026-12-06 incident)', () => {
+    const v = decide(read([]), pixel, ['other-session']);
+    expect(v.allow).toBe(false);
+    expect(v.reason).toBe('unclaimed');
+    expect(v.message).toMatch(/--device pixel/);
+  });
+
+  it('refuses once my claim is released', () => {
+    const v = decide(read([claim({ sessionId: 'me', held: false })]), pixel, [
+      'me',
+    ]);
+    expect(v.reason).toBe('unclaimed');
+  });
+
+  it('refuses my later claim when a rival claimed the phone first (race rule)', () => {
+    const v = decide(
+      read([
+        claim({ id: 1, heldBy: 'drain-aaaa' }),
+        claim({ id: 2, heldBy: 'drain-bbbb', sessionId: 'me' }),
+      ]),
+      pixel,
+      ['me']
+    );
+    expect(v.reason).toBe('held');
+    expect(v.message).toMatch(/drain-aaaa/);
+  });
+
+  it('a claim with no Device line by a non-drain does not hold the phone', () => {
+    const v = decide(
+      read([claim({ device: null, heldBy: 'fix/x (me)', sessionId: 'me' })]),
+      pixel,
+      ['me']
+    );
+    expect(v.reason).toBe('unclaimed');
+  });
+
+  it('fails closed when the claims cannot be read', () => {
+    const v = decide(
+      { claims: [claim({ sessionId: 'me' })], errors: ['alate: HTTP 502'] },
+      pixel,
+      ['me']
+    );
+    expect(v.allow).toBe(false);
+    expect(v.reason).toBe('unreadable');
+    expect(v.message).toMatch(/HTTP 502/);
+    expect(v.message).toMatch(/FORGE_ADB_GUARD=off/);
+  });
+
+  it('refuses a session with no id to match', () => {
+    expect(decide(read([claim()]), pixel, [null, undefined]).reason).toBe(
+      'anonymous'
+    );
+  });
+});
+
+describe('the hook entry point', () => {
+  const HOOK = path.join(__dirname, '..', 'adb-guard.mjs');
+  const run = (payload, env = {}) =>
+    execFileSync(process.execPath, [HOOK], {
+      input: typeof payload === 'string' ? payload : JSON.stringify(payload),
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    });
+
+  it('passes a non-adb command with no output', () => {
+    expect(
+      run({ tool_name: 'Bash', tool_input: { command: 'git status' } })
+    ).toBe('');
+  });
+
+  it('passes read-only adb with no output', () => {
+    expect(
+      run({ tool_name: 'Bash', tool_input: { command: 'adb devices' } })
+    ).toBe('');
+  });
+
+  it('passes unreadable stdin and other tools', () => {
+    expect(run('not json')).toBe('');
+    expect(
+      run({ tool_name: 'Read', tool_input: { command: 'adb shell input' } })
+    ).toBe('');
+  });
+
+  it('lets a phone-changing command through only under the owner override', () => {
+    const out = run(
+      {
+        tool_name: 'Bash',
+        session_id: 'test',
+        tool_input: { command: 'adb -s emulator-5554 shell input tap 1 2' },
+      },
+      {
+        FORGE_ADB_GUARD: 'off',
+        HOME: require('os').tmpdir(),
+        USERPROFILE: require('os').tmpdir(),
+      }
+    );
+    expect(out).toBe('');
+  });
+
+  it('passes an emulator with no claim read', () => {
+    expect(
+      run({
+        tool_name: 'PowerShell',
+        session_id: 'test',
+        tool_input: { command: 'adb -s emulator-5554 shell input tap 1 2' },
+      })
+    ).toBe('');
+  });
+});
