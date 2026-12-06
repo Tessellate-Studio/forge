@@ -57,10 +57,14 @@ const labelsOf = item => (item.labels || []).map(l => ({ name: l.name }));
 // Pull requests
 // ---------------------------------------------------------------------------
 
+/** A PR's state as gh gives it: a merged PR is MERGED, not CLOSED. One rule
+ *  for the single read and the list, which used to disagree (forge#223). */
+const prState = p => (p.merged || p.merged_at ? 'MERGED' : upper(p.state));
+
 function pullShape(p) {
   return {
     number: p.number,
-    state: p.merged || p.merged_at ? 'MERGED' : upper(p.state),
+    state: prState(p),
     isDraft: !!p.draft,
     title: p.title,
     body: p.body || '',
@@ -323,13 +327,13 @@ function listPrs(run, repo, { state = 'open' } = {}) {
       '--paginate',
       `repos/${repo}/pulls?state=${state}&per_page=100`,
       '--jq',
-      '.[] | {number, title, state, draft, labels}',
+      '.[] | {number, title, state, merged_at, draft, labels}',
     ]),
     out =>
       jsonLines(out).map(p => ({
         number: p.number,
         title: p.title,
-        state: upper(p.state),
+        state: prState(p),
         isDraft: !!p.draft,
         labels: labelsOf(p),
       }))

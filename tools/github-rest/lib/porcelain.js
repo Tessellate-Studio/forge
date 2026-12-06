@@ -13,8 +13,12 @@ const path = require('path');
 /** The command groups, as a regex source fragment: `(?:pr|issue|…)`. */
 const PORCELAIN_GROUPS = '(?:pr|issue|label|repo|search|release)';
 
-/** A porcelain command in text: `gh <group> <verb>` or `gh api graphql`. */
-const PORCELAIN_COMMAND = String.raw`gh\s+(?:${PORCELAIN_GROUPS}\s+[a-z-]+|api\s+graphql\b)`;
+/**
+ * A porcelain command in text: `gh <group> <verb>` or `gh api graphql`. Not
+ * `forge-gh issue …`: the lookbehind keeps forge's own REST CLI (forge#223)
+ * from reading as the porcelain it replaces.
+ */
+const PORCELAIN_COMMAND = String.raw`(?<![\w-])gh\s+(?:${PORCELAIN_GROUPS}\s+[a-z-]+|api\s+graphql\b)`;
 
 /** Every file under `dir` whose name `match` accepts, skipping `skip` folders. */
 function walk(

@@ -83,21 +83,33 @@ readiness is a real call, `gh api rate_limit` (forge#202).
   `tools/github-rest/lib/rest.js`, run through the caller's own `gh` runner;
   older raw `gh api` calls (work-claim, safe-merge's ledger, checks-gate's CI
   probe) are REST already and move there when next touched.
-- **Commands an agent types in a cloud session** use the REST form:
+- **Commands an agent types** use **`forge-gh`** (`tools/forge-gh/cli.js`,
+  forge#223): short REST commands for the operations skills repeat, with
+  `--repo R` defaulting to the checkout's origin (a bare name is
+  `Tessellate-Studio/<name>`). `forge-gh pr create` and `pr edit` refuse a
+  body without summary markers before sending (exit 4). `forge-gh help` lists
+  every command. Not on PATH → `node "${CLAUDE_PLUGIN_ROOT}/tools/forge-gh/cli.js" …`
+  (or the clone's path), as for `wip`; it needs nothing beyond Node. An
+  operation it does not cover uses the raw REST form in the last column.
 
-| Porcelain (GraphQL) | REST (works everywhere) |
-|---|---|
-| `gh pr view N -R R --json …` | `gh api repos/R/pulls/N` |
-| `gh pr checks N -R R` | `node tools/checks-gate/cli.js --repo R --pr N` (or `gh api repos/R/commits/refs/pull/N/head/check-runs`) |
-| `gh pr merge N -R R --squash` | `gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash` |
-| `gh pr create …` | `gh api repos/R/pulls -f title=… -f head=… -f base=… -f body=… -F draft=true` |
-| `gh pr ready N` | `gh api -X POST repos/R/pulls/N/ccr/ready_for_review` (cloud route) |
-| `gh pr edit N --add-label device-unverified` · `gh issue edit` | `gh api -X POST repos/R/issues/N/labels -f 'labels[]=device-unverified'` |
-| `gh pr comment N` · `gh issue comment N` | `gh api repos/R/issues/N/comments -f body=…` |
-| `gh issue create …` | `gh api repos/R/issues -f title=… -f body=… -f 'labels[]=device-test'` |
-| `gh issue list -l device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open&per_page=100" --jq '.[] \| select(.pull_request \| not)'` |
-| `gh issue close N --reason …` | `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` |
-| `gh label list` · `create` · `edit` · `delete` | `gh api --paginate "repos/R/labels?per_page=100"` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
+| Porcelain (GraphQL) | `forge-gh` | Raw REST (works everywhere) |
+|---|---|---|
+| `gh pr view N -R R --json …` | `forge-gh pr view N [--field state]` | `gh api repos/R/pulls/N` |
+| `gh pr list` | `forge-gh pr list [--state all] [--match <text>]` | `gh api --paginate "repos/R/pulls?state=open&per_page=100"` |
+| `gh pr checks N -R R` | — | `node tools/checks-gate/cli.js --repo R --pr N` (or `gh api repos/R/commits/refs/pull/N/head/check-runs`) |
+| `gh pr merge N -R R --squash` | — (`forge-merge --repo R --pr N`, the gated route) | `gh api -X PUT repos/R/pulls/N/merge -f merge_method=squash` |
+| `gh pr create …` | `forge-gh pr create --head B --title T --body-file F [--draft]` | `gh api repos/R/pulls -f title=… -f head=… -f base=… -f body=… -F draft=true` |
+| `gh pr edit N --title/--body` | `forge-gh pr edit N [--title T] [--body-file F]` | `gh api -X PATCH repos/R/pulls/N --input <json>` |
+| `gh pr close N` | `forge-gh pr close N [--comment …]` | `gh api -X PATCH repos/R/pulls/N -f state=closed` |
+| `gh pr ready N` | — | `gh api -X POST repos/R/pulls/N/ccr/ready_for_review` (cloud route) |
+| `gh pr edit N --add-label …` · `gh issue edit` | `forge-gh label add N device-unverified` (live name, emoji-safe) · `label remove` | `gh api -X POST repos/R/issues/N/labels -f 'labels[]=device-unverified'` |
+| `gh pr comment N` · `gh issue comment N` | `forge-gh issue comment N --body …` or `--body-file F` | `gh api repos/R/issues/N/comments -f body=…` |
+| `gh issue create …` | — (`wi new`, the filing rule) | `gh api repos/R/issues -f title=… -f body=… -f 'labels[]=device-test'` |
+| `gh issue list -l device-test` | `forge-gh issue list --label device-test` | `gh api --paginate "repos/R/issues?labels=device-test&state=open&per_page=100" --jq '.[] \| select(.pull_request \| not)'` |
+| `gh issue view N` | `forge-gh issue view N [--comments]` | `gh api repos/R/issues/N` |
+| `gh issue close N --reason …` | `forge-gh issue close N [--reason not-planned] [--comment …]` | `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` |
+| `gh issue reopen N` | `forge-gh issue reopen N` | `gh api -X PATCH repos/R/issues/N -f state=open` |
+| `gh label list` · `create` · `edit` · `delete` | — | `gh api --paginate "repos/R/labels?per_page=100"` · `-X POST repos/R/labels` · `-X PATCH repos/R/labels/NAME` · `-X DELETE repos/R/labels/NAME` |
 
 <!-- porcelain-ok-end -->
 
@@ -391,7 +403,7 @@ test→PR edge is the `**Verifies:** #<pr>` line every device test carries
 - **Run it first** — `/forge:device-test`, close it `completed` when it passes,
   then merge; or
 - **ship before a device pass on purpose, and say so on the PR:**
-  `gh api repos/<owner/repo>/issues/<n>/labels -f 'labels[]=device-unverified'`. Often the right call: an
+  `forge-gh label add <n> device-unverified --repo <owner/repo>`. Often the right call: an
   OTA-delivered change can only be tested once it ships. The label stays on the
   PR as the record that it went out unverified. It is not a way past the hook —
   if nobody has thought about it, ask the user; or
@@ -720,7 +732,7 @@ label in the sidebar in the same step.
 - **Link a decision to its issue in both directions.** The decision doc gets a
   `**Tracking:** <repo>#N` line; the issue body links the doc.
 - **"Strike-through, don't delete" becomes "close with a reason, never
-  delete".** Comment `<why>`, then `gh api -X PATCH repos/R/issues/N -f state=closed -f state_reason=completed` (or `not_planned`).
+  delete".** `forge-gh issue close N --repo R --comment "<why>"` (or `--reason not-planned`).
   Deleting an issue is irreversible and is never an agent action.
 
 ### Blocked work has a GitHub dependency, so the trail is one click
@@ -855,8 +867,8 @@ in the comment that applies it, matching the `wip` staleness window so the two
 conventions read the same way.
 
 ```bash
-gh api repos/<owner/repo>/issues/<n>/labels -f 'labels[]=on hold'
-gh api repos/<owner/repo>/issues/<n>/comments -f body="**On hold** — <why>. Review by **<date, +14 days>**."
+forge-gh label add <n> "on hold" --repo <owner/repo>
+forge-gh issue comment <n> --repo <owner/repo> --body "**On hold** — <why>. Review by **<date, +14 days>**."
 ```
 
 If the repo lacks the label, create it from the registry — same colour and
@@ -1614,7 +1626,7 @@ test is the **parent**. It does not wait on the issue, and it does not poll it:
 2. **Check the drain's ticket once, about an hour after the next train slot**
    (the trains run 13:00 and 23:30 IST, so about 14:00 and 00:30), by a
    one-shot scheduled wake-up, not a loop and not a Monitor on the issue:
-   `gh api repos/<repo>/issues/<n> --jq '{state, labels: [.labels[].name]}'` and `gh api --paginate "repos/<repo>/issues/<n>/comments?per_page=100"`, and read what the drain
+   `forge-gh issue view <n> --repo <repo> --comments` (state, labels and every comment), and read what the drain
    posted since the hand-off. Nothing posted yet: say so and check again after
    the next slot; the train may not have run, and a poll in between finds
    nothing the schedule does not.

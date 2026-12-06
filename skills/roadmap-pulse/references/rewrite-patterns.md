@@ -47,12 +47,11 @@ On a later run, edit this comment's evidence and date. Don't post a second one.
 ### Close with a reason (manual run, owner confirmed)
 
 ```bash
-gh api repos/<owner>/<repo>/issues/<n>/comments \
-  -f body="Shipped in #<pr> (<sha7>, on <default> per \`git branch -r --contains <sha7>\`). Confirmed by <owner> in the <date> roadmap pulse."
-gh api -X PATCH repos/<owner>/<repo>/issues/<n> -f state=closed -f state_reason=completed
+forge-gh issue close <n> --repo <owner>/<repo> \
+  --comment "Shipped in #<pr> (<sha7>, on <default> per \`git branch -r --contains <sha7>\`). Confirmed by <owner> in the <date> roadmap pulse."
 ```
 
-For "won't do": `state_reason=not_planned`, with the decision and where it was made
+For "won't do": `--reason not-planned`, with the decision and where it was made
 (a decision PR, a conversation date). The body stays as it is. A closed issue
 is its own tombstone.
 
@@ -87,8 +86,8 @@ Updated a stale citation in the body: `mobile/src/screens/FitResultScreen.tsx:10
 ### Orphan-shipped → reopen with a history note (manual run)
 
 ```bash
-gh api -X PATCH repos/<owner>/<repo>/issues/<n> -f state=open
-gh api repos/<owner>/<repo>/issues/<n>/comments -f body="Reopened: closed as shipped on <date>, but the cited fix \`<sha7>\` is only on \`<branch>\` — \`git branch -r --contains <sha7>\` does not list origin/<default>. To close it for real: port \`<sha7>\` to a fresh branch off <default> and merge a PR that says Closes #<n>."
+forge-gh issue reopen <n> --repo <owner>/<repo>
+forge-gh issue comment <n> --repo <owner>/<repo> --body "Reopened: closed as shipped on <date>, but the cited fix \`<sha7>\` is only on \`<branch>\` — \`git branch -r --contains <sha7>\` does not list origin/<default>. To close it for real: port \`<sha7>\` to a fresh branch off <default> and merge a PR that says Closes #<n>."
 ```
 
 ### Deferred without a source → add the rationale (manual run)

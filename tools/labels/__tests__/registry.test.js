@@ -15,8 +15,15 @@ const ROOT = path.join(__dirname, '..', '..', '..');
 const REPOS = ['alate', 'loom', 'mood-layer', 'badige', 'forge', 'litmus'];
 
 const registry = new Map();
+const byKey = new Set();
 REPOS.forEach(r =>
-  L.canonicalFor(r).forEach(l => registry.set(l.name.toLowerCase(), l))
+  L.canonicalFor(r).forEach(l => {
+    registry.set(l.name.toLowerCase(), l);
+
+    // `forge-gh label add` takes the key and sends the live name, so its uses
+    // match by key; a raw REST apply still has to name the label exactly.
+    byKey.add(L.labelKey(l.name).toLowerCase());
+  })
 );
 
 /** Files that tell someone to create or apply a label. The registry itself
@@ -38,6 +45,7 @@ const LITERAL = String.raw`"([^"$<{]+)"|([A-Za-z][\w-]*)`;
 const CREATE = new RegExp(String.raw`label create\s+(?:${LITERAL})`, 'g');
 const APPLY = new RegExp(String.raw`--add-label\s+(?:${LITERAL})`, 'g');
 const COLOR = /--color\s+([0-9a-fA-F]{6})|color=['"]?([0-9a-fA-F]{6})/;
+
 // The REST forms (forge#218: porcelain fails in a cloud session, so the
 // commands forge gives are `gh api`): `-f name=X` on a `/labels` path creates,
 // `labels[]=X` applies. Quoted or not; a variable (`${x}`, `$l`, `<name>`) is skipped.
@@ -52,9 +60,21 @@ const REST_APPLY = new RegExp(
 );
 const CREATES = [CREATE, REST_CREATE];
 
+// `forge-gh label add <n> <key>…` (forge#223): every word after the number is
+// a label it applies, up to the next flag. A variable is skipped.
+const FORGE_GH_APPLY =
+  /forge-gh label add\s+\S+((?:\s+(?:"[^"$<{]+"|[A-Za-z][\w-]*))+)/g;
+
 /** Every label name a line creates or applies, with the colour of a create. */
 function labelsOn(line) {
   const out = [];
+  FORGE_GH_APPLY.lastIndex = 0;
+  let g;
+  while ((g = FORGE_GH_APPLY.exec(line))) {
+    (g[1].match(/"[^"]+"|\S+/g) || []).forEach(n =>
+      out.push({ name: n.replace(/"/g, ''), color: null, viaKey: true })
+    );
+  }
   [CREATE, APPLY, REST_CREATE, REST_APPLY].forEach(re => {
     re.lastIndex = 0;
     let m;
@@ -113,6 +133,15 @@ describe('the label registry is the only source of labels', () => {
     expect(labelsOn(line)).toContainEqual(use);
   });
 
+  it('reads forge-gh label add, every key up to a flag (forge#223)', () => {
+    expect(
+      labelsOn('forge-gh label add 12 failed "on hold" --repo alate')
+    ).toEqual([
+      { name: 'failed', color: null, viaKey: true },
+      { name: 'on hold', color: null, viaKey: true },
+    ]);
+  });
+
   it('skips a REST form whose name is a variable', () => {
     expect(labelsOn("gh api repos/o/r/labels -f name='${spec.name}'")).toEqual(
       []
@@ -122,7 +151,11 @@ describe('the label registry is the only source of labels', () => {
 
   it('every label forge creates or applies is in the registry', () => {
     const unknown = found
-      .filter(u => !registry.has(u.name.toLowerCase()))
+      .filter(
+        u =>
+          !registry.has(u.name.toLowerCase()) &&
+          !(u.viaKey && byKey.has(u.name.toLowerCase()))
+      )
       .map(u => `${u.where} → "${u.name}"`);
     expect(unknown).toEqual([]);
   });

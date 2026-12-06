@@ -42,7 +42,7 @@ when not.
 
 ### (a) PR open, checks green or pending — merge not armed
 
-- **Verify:** `gh api repos/<owner>/<repo>/pulls/<n> --jq '{state, merged, draft, mergeable_state, auto_merge}'`,
+- **Verify:** `forge-gh pr view <n> --repo <owner>/<repo>` (`state`, `isDraft`, `mergeableState`),
   and the checks with `node "${CLAUDE_PLUGIN_ROOT}/tools/checks-gate/cli.js" --repo <owner>/<repo> --pr <n>`
 - **Auto-act:** follow `${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` →
   "Merge on green" exactly: always the gated merge that section gives (`forge-merge`:
@@ -88,14 +88,13 @@ when not.
 ### (c) Issue a merged PR should have closed but didn't
 
 - **Verify:** for each issue this session's work addressed:
-  `gh api repos/<owner>/<repo>/issues/<n> --jq .state` and
-  `gh api repos/<owner>/<repo>/pulls/<pr> --jq '{merged, body}'`. Merged PR + open
+  `forge-gh issue view <n> --repo <owner>/<repo>` (`state`) and
+  `forge-gh pr view <pr> --repo <owner>/<repo>` (`state` is `MERGED`, `body`). Merged PR + open
   issue + no `Fixes/Closes/Resolves #<n>` in the body = the missing-keyword
   failure (`${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Status update on
   completion").
-- **Auto-act:** comment, then close:
-  `gh api repos/<owner>/<repo>/issues/<n>/comments -f body="Fixed by #<pr> (merged <sha>). PR body lacked a closing keyword, so auto-close didn't fire."`
-  then `gh api -X PATCH repos/<owner>/<repo>/issues/<n> -f state=closed -f state_reason=completed`
+- **Auto-act:** comment and close in one command:
+  `forge-gh issue close <n> --repo <owner>/<repo> --comment "Fixed by #<pr> (merged <sha>). PR body lacked a closing keyword, so auto-close didn't fire."`
 - **Escalate when:** the PR only partially addressed the issue → comment
   linking the PR, leave it open, manual row.
 
@@ -103,7 +102,7 @@ when not.
 
 - **Verify:** `git worktree list` and `git branch --list` in each session
   checkout; for every branch this session created, the security-sweep Step 6b
-  precondition: `gh api "repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>" --jq '.[0] | if .merged_at then "MERGED" else (.state | ascii_upcase) end'`
+  precondition: `forge-gh pr view <branch> --repo <owner>/<repo> --field state`
   must print `MERGED`.
 - **Auto-act:** MERGED only → `git remote prune origin` then
   `git branch -D <branch>` (`-D` is expected under squash merge). Worktrees per
@@ -116,10 +115,9 @@ when not.
 ### (e) Device-test queue items stranded
 
 - **Verify:** list the open tests — `dtq --json`, or
-  `gh api "repos/<owner>/<repo>/issues?labels=device-test&state=open&per_page=100" --paginate`
-  (without `--paginate` the newest tests are the ones dropped) — and read each
-  body's fields (`${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Device-test
-  queue"). Is the **Verifies** PR merged? Is **Delivery** satisfied (OTA
+  `forge-gh issue list --label device-test --repo <owner>/<repo>` (every page) — and read each
+  body's fields with `forge-gh issue view <n>`
+  (`${CLAUDE_PLUGIN_ROOT}/standards/workflows.md` → "Device-test queue"). Is the **Verifies** PR merged? Is **Delivery** satisfied (OTA
   published, build exists)? Does a test whose steps need app state have a
   **Seed:** field (`workflows.md` → "A drain prepares its data")?
 - **Auto-act:** a test enqueued this session with no `**Seed:**` field gets one
