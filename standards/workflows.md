@@ -1251,7 +1251,7 @@ nothing is parsed out of prose.
 | Parked by decision | open | `device-test` `parked` |
 | Failed, bug filed | **open** | `device-test` `failed` |
 | Passed | closed, reason `completed` | `device-test` |
-| Withdrawn / superseded | closed, reason `not_planned` | `device-test` |
+| Withdrawn / superseded (the whole test) | closed, reason `not_planned` | `device-test` |
 
 ### A drain prepares its data — "blocked on data" is a drain failure
 
@@ -1364,8 +1364,9 @@ gate and #1756 for 14 days, and the owner's feedback on them reached no agent.
    console step, a taste decision), that is `needs-input`, not `needs-build`.
 2. **Owner feedback is read and applied.** `owner-replied` on a `needs-build`
    item is acted on before anything else (see "Owner answers"). If the answer
-   asks for a change, spawn a fix chip via `forge:build-feature` and record
-   its `task_id` on the item, exactly as for a `failed` test.
+   asks for a product change, the drain files it as its own issue in the same
+   drain and judges the test on its own steps (device-test skill, Step 1 →
+   "Owner comments").
 3. **Agents work the queue, and 14 days is the alarm.** Any session or
    scheduled task that finds a `needs-build` item takes it: claim it, do the
    `Next:` action, then re-drain. `dtq` marks one older than 14 days `STALE`
@@ -1383,7 +1384,9 @@ gate and #1756 for 14 days, and the owner's feedback on them reached no agent.
 
 **A failed test stays OPEN**, labelled `failed`, linking the bug it produced.
 It is retired only when a later drain re-runs it after the fix lands and it
-passes. Closing on failure is how a bug stops being re-checked.
+passes, or when the owner supersedes the failed step's Expect (the
+behaviour is intended; device-test skill, Step 1 → "Owner comments").
+Closing on failure is how a bug stops being re-checked.
 
 **Withdrawn is not a pass.** `not_planned` means superseded, invalid, or
 dropped — reporting it as done would claim a verification nobody performed.
@@ -1585,6 +1588,12 @@ test in the same PR** — edit the Expect, add a comment, or close it
 `not_planned` with the reason. Same shape as the existing "if your change makes
 a doc claim stale, fix it in the same PR" rule, applied to tests. Timeline
 cross-references make finding them a lookup rather than a search.
+
+**Reopening a closed test needs a comment saying why**, starting
+`Reopened:` (forge#239). A test reopened with no reason reads to every later
+drain as somebody's pending decision, and nobody can tell what is left to
+do. `dtq` flags an open test as `REOPENED?` when no `Reopened:` comment
+follows its last close. Post the reason, or close it again.
 
 **Enqueue in the same session that ships the change.** A test written while
 the context is warm has real Steps and a real Expect; one written later from

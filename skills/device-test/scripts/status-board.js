@@ -21,6 +21,7 @@ const {
   isStaleAgentItem,
   describeDeviceClaim,
   fetchDeviceClaims,
+  flagSilentReopens,
   REPOS,
 } = require('./queue-lib');
 const { clip } = require('../../../tools/work-claim/lib/protocol.js');
@@ -138,6 +139,26 @@ function renderRepo(result, opts) {
     );
   }
 
+  // Reopens with no reason (workflows.md → "Keeping a test true", forge#239).
+  const silent = result.items.filter(i => i.silentReopen);
+  if (silent.length > 0) {
+    lines.push(
+      chalk.red(
+        `  ⚠ ${silent.length} test(s) reopened with no reason: comment "Reopened: <why>", or close it again`
+      )
+    );
+    silent.forEach(i =>
+      lines.push(
+        `    ${i.testId}  ${chalk.dim(
+          `reopened ${i.silentReopen.reopenedAt}  ${i.commentUrl}`
+        )}`
+      )
+    );
+  }
+  (result.reopenErrors || []).forEach(e =>
+    lines.push(chalk.red(`  ? reopen history unreadable: ${clip(e, 80)}`))
+  );
+
   const visible = opts.all
     ? [...open, ...failed, ...needsBuild, ...parked, ...done, ...withdrawn]
     : [...open, ...failed, ...needsBuild, ...parked];
@@ -180,6 +201,7 @@ function renderRepo(result, opts) {
         ? chalk.bold(item.priority)
         : chalk.dim('P?');
       const claimed = item.claimed ? chalk.yellow(' 🚧') : '';
+      const reopened = item.silentReopen ? chalk.red(' REOPENED?') : '';
       const stale =
         isStaleBuild(item) || isStaleAgentItem(item) ? chalk.red(' STALE') : '';
 
@@ -188,7 +210,7 @@ function renderRepo(result, opts) {
       lines.push(
         `  ${statusIcon(
           item
-        )}  ${priority}  ${id}${claimed}${code}${stale}  ${clip(
+        )}  ${priority}  ${id}${claimed}${code}${stale}${reopened}  ${clip(
           item.title,
           72
         )}${ageStr}${notes}  ${pr}  ${chalk.dim(extra)}`
@@ -422,7 +444,7 @@ async function main() {
       // would add a round trip to the one line a session reads before
       // touching the phone.
       [results, devices] = await Promise.all([
-        collect(opts.repo),
+        collect(opts.repo).then(r => flagSilentReopens(r)),
         fetchDeviceClaims(),
       ]);
     } catch (error) {
@@ -433,7 +455,9 @@ async function main() {
     // Fail closed, as `wip board` does (forge#215): a repo or device lock
     // that could not be read makes the whole board exit 1, so nothing that
     // scripts against dtq can read a partial board as a complete one.
-    const incomplete = results.some(r => r.error) || devices.some(d => d.error);
+    const incomplete =
+      results.some(r => r.error || r.reopenErrors) ||
+      devices.some(d => d.error);
     process.exitCode = incomplete ? 1 : 0;
 
     if (opts.json) {
