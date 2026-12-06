@@ -1364,8 +1364,9 @@ gate and #1756 for 14 days, and the owner's feedback on them reached no agent.
    console step, a taste decision), that is `needs-input`, not `needs-build`.
 2. **Owner feedback is read and applied.** `owner-replied` on a `needs-build`
    item is acted on before anything else (see "Owner answers"). If the answer
-   asks for a change, spawn a fix chip via `forge:build-feature` and record
-   its `task_id` on the item, exactly as for a `failed` test.
+   asks for a product change, the drain files it as its own issue in the same
+   drain and judges the test on its own steps (device-test skill, Step 1 →
+   "Owner comments").
 3. **Agents work the queue, and 14 days is the alarm.** Any session or
    scheduled task that finds a `needs-build` item takes it: claim it, do the
    `Next:` action, then re-drain. `dtq` marks one older than 14 days `STALE`
@@ -1585,6 +1586,13 @@ test in the same PR** — edit the Expect, add a comment, or close it
 `not_planned` with the reason. Same shape as the existing "if your change makes
 a doc claim stale, fix it in the same PR" rule, applied to tests. Timeline
 cross-references make finding them a lookup rather than a search.
+
+**Reopening a closed test needs a comment saying why**, posted with the
+reopen (forge#239). A test reopened with no reason reads to every later
+drain as somebody's pending decision, and nobody can tell what is left to
+do. `dtq` flags an open test whose last reopen has no comment within ten
+minutes of it (a work-claim block does not count) as `REOPENED?`: add the
+reason, or close it again.
 
 **Enqueue in the same session that ships the change.** A test written while
 the context is warm has real Steps and a real Expect; one written later from

@@ -374,7 +374,8 @@ Classify every open test by its labels first, then (for the rest) by Steps:
   can't be reached by any OTA and the installed build predates it. On a
   **daily** run, skip its TEST STEPS (see "Self-scheduled automation" above),
   but never its comments or bookkeeping: read any `owner-replied` first and
-  act on it (a change request gets a fix chip, `task_id` recorded); check the
+  act on it (a change request is filed as its own issue, "Owner comments"
+  below); check the
   item has `Blocker:` and `Next:` lines and add them if missing. The item is
   an AGENT work item (`workflows.md` → "needs-build is an AGENT work item"):
   if `dtq` shows it `STALE` (over 14 days), list it in the wrap-up as a
@@ -389,6 +390,24 @@ Classify every open test by its labels first, then (for the rest) by Steps:
   step, park it, close it) before classifying it further; remove
   `owner-replied` in the same step as your reply (`workflows.md` → "Owner
   answers"). Never read `needs-build` as an owner answer.
+- **Owner comments, on EVERY test you take, whatever its labels** (forge#239).
+  Read the owner's comments on the test before you carry any earlier verdict
+  forward, and apply them in this drain:
+  - **A request for a product change** (a missing state, a wording, a new
+    behaviour) is not part of this test. File it at once as its own issue
+    with `wi new` (`workflows.md` → "Filing an issue"): type `bug` or
+    `feature`, a P label, and a link back to the test and the comment. Post
+    the new issue number on the test, then judge the test on its own steps
+    alone. Never leave it as "needs a fix chip or a decision", and never hold
+    the test open for it (alate#1974 sat eleven days on that line until the
+    owner filed alate#2326 by hand).
+  - **A step whose Expect the owner superseded** (a later decision says the
+    behaviour is intended) is recorded as `⏭ SUPERSEDED — owner, <date>`, not
+    as a failure and not as a won't-fix candidate. It never keeps the test
+    open.
+  - **A step the owner decided not to run** is recorded as
+    `⏭ NOT RUN — owner decision, <date>`. It counts toward a close (Step 3,
+    Pass).
 - **Labelled `parked`** — parked by decision. Skip it on every run and list
   it in the wrap-up; only the user un-parks a test.
 - **Has `CODE:` steps** (any state above except `parked`): those run first in
@@ -643,9 +662,11 @@ For each OPEN item on the current app:
    **Anything you observed that a label cannot carry goes in a comment on that
    issue** — why it could not run, a pre-req still missing, a PR/SHA
    correction. Ordinary comments, in reading order; no rule, no boundary.
-2. **Pass** (every step ✅, or ⛔ N/A with a named home — a ⏭ NOT RUN row is
-   not a pass; the issue stays open with the unticked boxes saying what is
-   left) → close it as completed:
+2. **Pass** (every step ✅, or ⛔ N/A with a named home, or one of the two
+   owner outcomes from Step 1: superseded, or not run by owner decision —
+   any other ⏭ NOT RUN row is not a pass; the issue stays open with the
+   unticked boxes saying what is left) → close it as completed, and name any
+   owner-decided rows in the closing comment:
    ```bash
    gh api repos/Tessellate-Studio/<repo>/issues/<n>/comments -f body="<what ran, on which build, and what you saw>"
    gh api -X PATCH repos/Tessellate-Studio/<repo>/issues/<n> -f state=closed -f state_reason=completed

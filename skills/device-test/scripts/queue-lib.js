@@ -363,6 +363,7 @@ function itemFromIssue(issue, repoKey) {
     pr: prMatch ? prMatch[1] : null,
     delivery: field('Delivery'),
     needsRuntime: field('Needs runtime'),
+
     // When the test can run ("after ship": only once the change reaches the
     // phone) and the flag the change sits behind. The merge gate reads both
     // (verification.js); the enqueuer states them, so they stay on the test.
@@ -465,7 +466,93 @@ function isStaleAgentItem(item, now = Date.now()) {
   return (now - created) / 86400000 > STALE_AGENT_DAYS;
 }
 
+/**
+ * The reason for a reopen is written WITH the reopen: up to 2 minutes before
+ * it ("Reopen with comment" posts the comment first) and 10 minutes after.
+ * A later comment is a drain result or a new remark, not why it reopened:
+ * on alate#1974 those came hours and days later and explained nothing.
+ */
+const REOPEN_REASON_BEFORE_MS = 2 * 60 * 1000;
+const REOPEN_REASON_AFTER_MS = 10 * 60 * 1000;
+
+/**
+ * Was this test's LAST reopen left without a comment saying why? (forge#239)
+ *
+ * A reopen needs a reason comment (workflows.md → "Keeping a test true"):
+ * without one every later drain reads the open test as somebody's pending
+ * decision (alate#1974 sat open eleven days). A reason is any comment after
+ * the last close, posted inside the window above, that is not a work-claim block (a claim says who, never
+ * why). The board cannot judge what a comment says, only that one exists.
+ *
+ * `timeline` is the REST issue timeline, oldest first. Returns
+ * `{ reopenedAt }` for an unexplained reopen, else null.
+ */
+function silentReopen(timeline) {
+  const entries = Array.isArray(timeline) ? timeline : [];
+  const at = e => Date.parse(e && e.created_at);
+  const lastIndex = (list, event) =>
+    list.reduce((last, e, i) => (e && e.event === event ? i : last), -1);
+
+  const reopenIdx = lastIndex(entries, 'reopened');
+  if (reopenIdx === -1 || Number.isNaN(at(entries[reopenIdx]))) {
+    return null;
+  }
+  const reopenedAt = at(entries[reopenIdx]);
+  const closeIdx = lastIndex(entries.slice(0, reopenIdx), 'closed');
+
+  const explained = entries.some(
+    (e, i) =>
+      i > closeIdx &&
+      e.event === 'commented' &&
+      at(e) >= reopenedAt - REOPEN_REASON_BEFORE_MS &&
+      at(e) <= reopenedAt + REOPEN_REASON_AFTER_MS &&
+      !parseClaim(e)
+  );
+  return explained ? null : { reopenedAt: new Date(reopenedAt).toISOString() };
+}
+
+/**
+ * Mark every OPEN test whose last reopen has no reason (`item.silentReopen`).
+ *
+ * One timeline read per open test, and only for the board (`dtq`), never the
+ * SessionStart hook: the list endpoint carries no reopen history, so there is
+ * no cheaper way to tell which open tests were ever closed. Closed tests are
+ * never read. A timeline that cannot be read goes on `reopenErrors` for the
+ * repo, never as a clean result. `run` is for tests.
+ */
+async function flagSilentReopens(results, run = gh) {
+  await Promise.all(
+    results
+      .filter(r => !r.error && Array.isArray(r.items))
+      .flatMap(r =>
+        r.items
+          .filter(i => i.open)
+          .map(async item => {
+            const n = item.testId.split('#')[1];
+            try {
+              const raw = await run([
+                'api',
+                `repos/${r.repo}/issues/${n}/timeline?per_page=100`,
+                '--paginate',
+              ]);
+              item.silentReopen = silentReopen(
+                parseGh(raw, `${item.testId} timeline`)
+              );
+            } catch (error) {
+              r.reopenErrors = [
+                ...(r.reopenErrors || []),
+                `${item.testId}: ${error.message || String(error)}`,
+              ];
+            }
+          })
+      )
+  );
+  return results;
+}
+
 module.exports = {
+  silentReopen,
+  flagSilentReopens,
   labelKey,
   resolveLabels,
   REPOS,

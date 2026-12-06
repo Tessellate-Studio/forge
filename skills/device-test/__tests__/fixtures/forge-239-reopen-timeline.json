@@ -1,0 +1,24 @@
+{
+  "_source": "alate#1974 issue timeline (REST /issues/1974/timeline), forge#239. Events and timestamps verbatim for the close, the reopen and the comments around them, cut at 2026-12-05 while the test was still open. Comment bodies are shortened stand-ins (the real ones quote a private repo); the work-claim comment keeps the claim block shape that parseClaim reads, with synthetic Session and Worktree values.",
+  "timeline": [
+    { "event": "commented", "created_at": "2026-11-24T07:48:53Z", "body": "Drain result table." },
+    { "event": "commented", "created_at": "2026-11-25T12:39:46Z", "body": "Owner, 2026-11-25: works fine on the phone. Closing." },
+    { "event": "closed", "created_at": "2026-11-25T12:40:04Z" },
+    { "event": "reopened", "created_at": "2026-11-25T12:42:32Z" },
+    { "event": "labeled", "created_at": "2026-11-25T12:42:36Z", "label": { "name": "needs-build" } },
+    {
+      "id": "reason",
+      "event": "commented",
+      "created_at": "2026-11-25T12:42:40Z",
+      "body": "Reopened: the owner did not ask for this to close. Closing comment above was my mistake."
+    },
+    {
+      "id": "claim",
+      "event": "commented",
+      "created_at": "2026-11-25T12:43:54Z",
+      "body": "### 🚧 Work claim\n- **Claimed by:** drain-08f1\n- **Session:** `claude --resume 00000000-0000-0000-0000-000000000000` on HOST\n- **Worktree:** `C:\\example` (branch `master`)\n- **Related:** —\n- **Device:** pixel\n- **Docs:** —\n- **Started at:** 2026-11-25T12:43:45.173Z\n- **Last touch:** 2026-11-25T12:43:45.173Z\n- **Waiting on:** —\n- **Claim:** RELEASED\n"
+    },
+    { "event": "commented", "created_at": "2026-11-25T12:56:19Z", "body": "Drain drain-08f1: phone in use, no verdict." },
+    { "event": "commented", "created_at": "2026-11-25T18:27:59Z", "body": "The adding to / added to your deck state does not show." }
+  ]
+}
