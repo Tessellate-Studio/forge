@@ -448,7 +448,23 @@ Measuring against a stale build is worse than not testing — every verdict
 would be about the previous bundle. This applies to loom's browser surface
 exactly as it does to a phone: a storefront page renders whatever extension
 version was last deployed, and it looks identical whether or not the change
-under test is in it. Per app, before its first item:
+under test is in it.
+
+**The proof is about the code that serves THE MEASUREMENT, at the moment of
+measuring — not about the merge, and not about an earlier check.** Two ways a
+satisfied gate still measures old code, both seen in alate drains:
+
+- **"Merged" read as "live".** A backend change is live when its deploy run
+  finishes, minutes after the merge; a request in between is served by the
+  previous deployment (forge#174). See the backend lane below.
+- **A gate thrown away by the test itself.** A step that wipes the app
+  (`pm clear`, a reinstall) puts the binary's embedded JS back for the first
+  launch, whatever this step confirmed before (forge#175). See "A fresh
+  install's first launch is the binary" below.
+
+A verdict on a change whose delivery was not proved for that measurement is
+void: record the step **not run**, never pass or fail. Per app, before its
+first item:
 
 **alate**
 1. Installed build: `adb shell dumpsys package com.tessellate.alate | grep -E "versionCode|versionName"`.
@@ -481,6 +497,35 @@ under test is in it. Per app, before its first item:
    help; only a new binary bumps `expo.version`. Label it `needs-build` same
    as case 2. Never generalize an iOS delivery pass to Android or vice versa —
    the lanes are independent and have diverged for months.
+4. **Backend-delivered items** (Delivery says "backend-only" or "the backend
+   deploys on its own"): the merge is not the deploy. Before step 1, read
+   `gh api "repos/Tessellate-Studio/alate/actions/workflows/vercel-deploy.yml/runs?branch=master&per_page=5" --jq '.workflow_runs[] | {head_sha, status, conclusion}'`
+   and require a `completed` / `success` run whose `head_sha` is the PR's
+   merge commit or a later master commit (`git merge-base --is-ancestor
+   <merge-sha> <head_sha>`). Still running → wait for it; failed → the item
+   is **not run**, with the run linked. Same gate, same "void without it", as
+   the OTA check above. _Precedent (forge#174, 2026-10-10):_ alate#1451 merged
+   at 18:16Z, its deploy finished at 18:26Z, and the drain's 18:24Z request
+   was served by the previous deployment; it was filed as a P1 regression and
+   passed twice after the deploy.
+   **A backend step that fails within ~15 minutes of its merge** → before
+   filing, read the request's deployment id (`dep=` in the Vercel runtime
+   logs) and compare it with the deploy run's. An old `dep=` is a delivery
+   miss: re-run the step after the deploy, file nothing.
+5. **A fresh install's first launch is the binary, not the OTA.** Any step
+   that starts from `pm clear` or a reinstall runs the JS embedded in the
+   installed binary on its first launch; expo-updates downloads the OTA during
+   that launch and applies it on the next. So before the first measurement
+   after a wipe, warm the OTA: `pm clear` → launch → wait ~20 s on the first
+   onboarding screen → `am force-stop` → relaunch (still at onboarding, now on
+   the OTA) → re-read the version line (case 3) → finish onboarding and
+   measure. A verdict on an OTA-delivered change from an un-warmed first
+   launch is void. When a test's Expect is about the very first launch of a
+   new install, the change is only verifiable on the next binary: say so and
+   label it `needs-build`. _Precedent (forge#175, alate#1466 → alate#1479,
+   2026-10-12):_ two drains measured the embedded bundle after `pm clear`
+   and filed "the fix didn't work" (embedded: tray closed 215–450 ms then
+   open, 4 of 4; warmed OTA: no closed frame, 3 of 3).
 
 **mood-layer** — start the dev server (`npx expo start` in the checkout), user
 opens in Expo Go. Confirm the loaded JS is current (Metro logs show the
@@ -566,6 +611,9 @@ For each OPEN item on the current app:
    [`workflows.md` → "Wiping app data on a real device"](../../standards/workflows.md).
    The owner's phone holds their real profile; on 2026-09-28 a drain wiped it
    with no backup and four answers were lost for good.
+   **A wipe also undoes Step 2's delivery proof:** the first launch after it
+   runs the binary's embedded JS. Warm the OTA before measuring (Step 2,
+   alate case 5).
 
 1. **Execute every non-`HUMAN:` step yourself** — yourself, not via another
    agent (see "Model"): `adb shell am force-stop` /
