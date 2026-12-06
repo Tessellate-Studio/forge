@@ -8,7 +8,10 @@
 //   * list-before-create: a full LIST of open issues, never the search API,
 //     whose index lags by minutes and has filed duplicates (§5.3).
 
-const { AREA, labelKey, resolveLabels } = require('../../labels/lib/labels');
+const { labelKey, resolveLabels } = require('../../labels/lib/labels');
+
+// The filing rule, shared with dtq enqueue and the filing hook.
+const { areasFor, filingProblems } = require('../../labels/lib/filing');
 const { overlap } = require('../../backlog-migrate/lib/classify');
 
 // Must stay identical to the field labels in templates/issue-forms/*.yml —
@@ -97,7 +100,7 @@ function buildIssue(o) {
   }
 
   const area = o.area ? String(o.area) : null;
-  const areas = (AREA[repo] || []).map(l => l.name);
+  const areas = areasFor(repo);
   if (!area && areas.length) {
     throw new UsageError(
       `--area is required for ${repo}: one of ${areas.join(', ')}`
@@ -137,6 +140,13 @@ function buildIssue(o) {
       )
     ),
   ];
+
+  // The flag checks above give the precise message; this keeps wi on the
+  // one rule every filing route meets, so the two cannot drift apart.
+  const problems = filingProblems(repo, labels);
+  if (problems.length) {
+    throw new UsageError(`missing ${problems.join('; ')}`);
+  }
   return {
     repo,
     title: String(o.title).trim(),

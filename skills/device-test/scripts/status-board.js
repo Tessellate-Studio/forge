@@ -318,6 +318,7 @@ async function runEnqueue(argv) {
           '                   [--behind-flag <flag>]  (the change is behind a feature flag, e.g. V2)\n' +
           '                   [--seed "<app state the steps need: cards, verdicts, profile, gender, size, state>"]\n' +
           '                   [--priority <P0-P3>]  (default: copied from what it verifies, else P2)\n' +
+          '                   [--area <area>]  (default: copied from what it verifies; required in alate and loom)\n' +
           '                   [--step "<one step>"]... [--expect "<one expectation>"]... [--dry-run]\n\n' +
           'Prefix a step with "HUMAN:" to mark it as needing a person — that is what labels the issue needs-human.'
       )
@@ -339,6 +340,7 @@ async function runEnqueue(argv) {
       why: arg('why'),
       seed: arg('seed'),
       priority: arg('priority'),
+      area: arg('area'),
       steps: many('step'),
       expect: many('expect'),
     },
@@ -347,6 +349,11 @@ async function runEnqueue(argv) {
   if (result.body) {
     console.log(chalk.bold(`would ${result.action}: ${result.title}`));
     console.log(chalk.dim(`labels: ${result.labels.join(', ')}`));
+    if (result.missing && result.missing.length && !result.existing) {
+      console.log(
+        chalk.red(`would be refused: missing ${result.missing.join('; ')}`)
+      );
+    }
     if (result.existing) {
       console.log(
         chalk.yellow(
