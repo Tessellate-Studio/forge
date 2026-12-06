@@ -117,6 +117,7 @@ function extractRestBody(command) {
   if (atFile) {
     return fileBody(command, fileArg(atFile));
   }
+
   // `-f "body=…"` is the same argument as `-f body="…"`: read one shape.
   const normal = command.replace(
     /(\s(?:-f|-F|--field|--raw-field)\s+)(["'])body=/g,
@@ -198,6 +199,7 @@ const REFUSAL = ({ markerSeen, unmarked }) =>
     '\n(👀 needs a human, ⚠️ against a recommendation, ✅ done, 💡 idea, ℹ️ info,',
     ' 🟣 decision, 🟡 watch, 💤 nothing to do, 🚨 urgent/failed, 🐛 bug.)',
     ' A bug fix leads with 🐛 saying what was broken for the user.',
+    '\n`forge-gh pr create --body-file <f>` / `forge-gh pr edit <n> --body-file <f>` run this check before sending.',
   ].join('');
 
 /**
