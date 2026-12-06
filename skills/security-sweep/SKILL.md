@@ -419,6 +419,9 @@ These can't be auto-fixed safely:
    issues (`gh api -X GET --paginate repos/<repo>/issues -f state=open -f per_page=100 --jq '.[] | select(.pull_request | not) | {number, title}'`)
    and comment on a matching one instead of filing a second. Never use the
    search API for this check, because its index lags by minutes.
+   File it with `wi new` (it lists first, and requires the P label and, in
+   alate and loom, the area): a raw create without them is refused
+   (`standards/workflows.md` → "Filing an issue").
 2. Send a push notification if severity is HIGH or CRITICAL:
    `"Security: <severity> vuln in <package> (<repo>) requires major upgrade. Issue filed — <1-2 sentence what's at risk>."`
 

@@ -206,6 +206,7 @@ describe('enqueue talks to GitHub through REST only (forge#218)', () => {
     });
     return run;
   };
+
   // The issues endpoint serves a PR too; `pull_request` marks it.
   const pull = (labels, body = '') =>
     JSON.stringify({
@@ -313,5 +314,103 @@ describe('when a test runs, and the flag a change sits behind', () => {
     });
     expect(body).not.toContain('**Runs:**');
     expect(body).not.toContain('**Behind flag:**');
+  });
+});
+
+// forge#188: a test carries the area of what it verifies, as it carries the
+// priority, and a repo with area labels refuses one with no area.
+describe('the area a test inherits (forge#188)', () => {
+  const { enqueue } = require('../scripts/enqueue');
+  const fake = routes =>
+    jest.fn(async args => {
+      const path = args.find(a => /^repos\//.test(a));
+      for (const [re, answer] of routes) {
+        if (re.test(path)) {
+          return answer;
+        }
+      }
+      throw new Error(`unexpected gh ${args.join(' ')}`);
+    });
+  const pr = (labels, body = '') =>
+    JSON.stringify({
+      number: 12,
+      labels: labels.map(name => ({ name })),
+      body,
+      pull_request: {},
+    });
+
+  it('copies the area from the PR, else from the issue it closes', async () => {
+    const run = fake([
+      [/issues\?/, '[]'],
+      [/^repos\/o\/alate\/issues\/12$/, pr(['🔴 P1'], 'Closes #3')],
+      [
+        /^repos\/o\/alate\/issues\/3$/,
+        JSON.stringify({ labels: [{ name: 'mobile' }, { name: 'api' }] }),
+      ],
+    ]);
+    const r = await enqueue({
+      repo: 'o/alate',
+      intent: 'x',
+      fields: { verifies: '12', steps: ['s'], expect: ['e'] },
+      dryRun: true,
+      run,
+    });
+
+    // `api` is loom's area, not alate's: dropped, not copied.
+    expect(r.labels).toEqual(['device-test', 'P1', 'mobile']);
+    expect(r.missing).toEqual([]);
+  });
+
+  it('--area wins, and must be one of the repo areas', async () => {
+    const run = fake([[/issues\?/, '[]']]);
+    const r = await enqueue({
+      repo: 'o/alate',
+      intent: 'x',
+      fields: { priority: 'P2', area: 'backend', steps: ['s'], expect: [] },
+      dryRun: true,
+      run,
+    });
+    expect(r.labels).toContain('backend');
+    await expect(
+      enqueue({
+        repo: 'o/alate',
+        intent: 'x',
+        fields: { priority: 'P2', area: 'admin-ui', steps: [], expect: [] },
+        dryRun: true,
+        run,
+      })
+    ).rejects.toThrow(/--area for o\/alate must be one of/);
+  });
+
+  it('refuses to create a test in alate with no area, and names the fix', async () => {
+    const run = fake([[/issues\?/, '[]']]);
+    const dry = await enqueue({
+      repo: 'o/alate',
+      intent: 'x',
+      fields: { priority: 'P2', steps: ['s'], expect: [] },
+      dryRun: true,
+      run,
+    });
+    expect(dry.missing[0]).toMatch(/area label, one of: mobile/);
+    await expect(
+      enqueue({
+        repo: 'o/alate',
+        intent: 'x',
+        fields: { priority: 'P2', steps: ['s'], expect: [] },
+        run,
+      })
+    ).rejects.toThrow(/cannot file in o\/alate without an area label.*--area/);
+  });
+
+  it('a repo with no area labels files without one', async () => {
+    const run = fake([[/issues\?/, '[]']]);
+    const r = await enqueue({
+      repo: 'o/badige',
+      intent: 'x',
+      fields: { priority: 'P3', steps: [], expect: [] },
+      dryRun: true,
+      run,
+    });
+    expect(r.missing).toEqual([]);
   });
 });

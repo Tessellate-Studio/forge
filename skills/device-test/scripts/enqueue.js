@@ -40,6 +40,19 @@ const { gh } = require(path.join(
   'claim.js'
 ));
 
+// What a new issue must carry, shared with `wi new` and the filing hook
+// (standards/workflows.md → "Filing an issue").
+const { areasFor, areasFrom, filingProblems } = require(path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'tools',
+  'labels',
+  'lib',
+  'filing.js'
+));
+
 /**
  * A step that needs a person, marked the way the old format marked it.
  *
@@ -94,6 +107,7 @@ function renderTestBody(fields) {
   if (delivered.length) {
     lines.push(`- ${delivered.join(' · ')}`);
   }
+
   // Read by the merge gate (verification.js): a test that can only run once
   // the change reaches the phone, or a change behind a flag, does not hold
   // the merge (owner, 2026-12-02).
@@ -123,7 +137,7 @@ function renderTestBody(fields) {
 }
 
 /** device-test always; needs-human when a step is prefixed `HUMAN:`; the
- *  priority when one was decided. */
+ *  priority and area when they were decided. */
 function labelsFor(fields) {
   const steps = (fields && fields.steps) || [];
   const labels = [LABELS.ITEM];
@@ -132,6 +146,9 @@ function labelsFor(fields) {
   }
   if (fields && fields.priority) {
     labels.push(fields.priority);
+  }
+  if (fields && fields.area) {
+    labels.push(fields.area);
   }
   return labels;
 }
@@ -165,16 +182,16 @@ function priorityFrom(labelLists) {
 }
 
 /**
- * Read the labels of the verified PR/issue and of every issue it closes.
- * Best effort: a lookup that fails files the test at the default priority
- * rather than failing the enqueue — a test with the wrong rank is still a
- * test; a test never filed is a change nobody checks.
+ * The labels of the verified PR/issue and of every issue it closes, one array
+ * per item. Best effort: a lookup that fails returns [], so the test is filed
+ * at the default priority rather than not at all — a test with the wrong rank
+ * is still a test; a test never filed is a change nobody checks.
  */
-async function inheritedPriority(repo, given, run = gh) {
+async function relatedLabels(repo, given, run = gh) {
   // `12`, `#12` or a PR URL all name PR 12; anything else names nothing.
   const number = String(given || '').match(/(?:^#?|\/pull\/)(\d+)\/?$/);
   if (!number) {
-    return DEFAULT_PRIORITY;
+    return [];
   }
   const verifies = number[1];
   const names = item => item.labels.map(l => l.name);
@@ -182,23 +199,45 @@ async function inheritedPriority(repo, given, run = gh) {
     // One read: the issues endpoint serves a PR too, and says which it is.
     const item = await rest.getIssue(run, repo, verifies);
     if (!item.isPr) {
-      return priorityFrom([names(item)]);
+      return [names(item)];
     }
+
     // A PR can close an issue in ANOTHER repo (alate PR → loom issue). REST
     // has no closing references, so they are read off the body's keywords.
     const closed = await Promise.all(
       rest
         .closingIssueRefs(item.body, repo)
+
         // One closed issue that cannot be read costs its labels, not the PR's.
         .map(ref =>
           rest.getIssue(run, ref.repo, ref.number).catch(() => ({ labels: [] }))
         )
     );
-    return priorityFrom([names(item), ...closed.map(names)]);
+    return [names(item), ...closed.map(names)];
   } catch {
     // Best effort: a lookup that fails files at the default priority.
-    return DEFAULT_PRIORITY;
+    return [];
   }
+}
+
+/** The priority a test inherits from what it verifies (see priorityFrom). */
+async function inheritedPriority(repo, given, run = gh) {
+  return priorityFrom(await relatedLabels(repo, given, run));
+}
+
+/** An explicit area must be one of the repo's own (forge#188). */
+function checkArea(repo, area) {
+  const allowed = areasFor(repo);
+  if (!allowed.includes(String(area))) {
+    throw new Error(
+      allowed.length
+        ? `--area for ${repo} must be one of ${allowed.join(
+            ', '
+          )} (got "${area}")`
+        : `${repo} has no area labels; drop --area`
+    );
+  }
+  return String(area);
 }
 
 /** A title reduced to something two sessions would write identically. */
@@ -228,11 +267,26 @@ async function enqueue({ repo, intent, fields, dryRun, run = gh }) {
   // Payloads go through a temp file: work-claim's gh cannot pass stdin.
   const api = rest.inputViaFile(run);
   const body = renderTestBody(fields);
+
+  // One read of what it verifies serves both inherited labels.
+  const given = fields || {};
+  const related =
+    given.priority && given.area
+      ? []
+      : await relatedLabels(repo, given.verifies, run);
   const priority =
-    (fields && fields.priority && checkPriority(fields.priority)) ||
-    (await inheritedPriority(repo, fields && fields.verifies, run));
-  const labels = labelsFor({ ...fields, priority });
+    (given.priority && checkPriority(given.priority)) || priorityFrom(related);
+
+  // The area is copied the way priority is (forge#188): from the PR it
+  // verifies and the issues that PR closes. Two areas → the first; --area
+  // overrides.
+  const area =
+    (given.area && checkArea(repo, given.area)) ||
+    areasFrom(repo, related)[0] ||
+    null;
+  const labels = labelsFor({ ...given, priority, area });
   const title = `[device-test] ${intent}`;
+  const missing = filingProblems(repo, labels);
 
   const existing = (await listLabelledIssues(repo, 'open', run)).find(i =>
     matchesIntent(i, intent)
@@ -245,12 +299,23 @@ async function enqueue({ repo, intent, fields, dryRun, run = gh }) {
       labels,
       body,
       existing: existing && existing.number,
+      missing,
     };
   }
 
   if (existing) {
     await rest.commentIssue(api, repo, existing.number, body);
     return { action: 'append', number: existing.number };
+  }
+
+  // A new issue meets the same filing rule as `wi new`. Appending to an
+  // existing test files nothing, so only creation is held to it.
+  if (missing.length) {
+    throw new Error(
+      `cannot file in ${repo} without ${missing.join(
+        '; '
+      )}. Pass --area or --priority, or --verifies a PR that carries them.`
+    );
   }
 
   // Send the repo's LIVE names: `labels` holds keys, and GitHub silently
@@ -269,6 +334,8 @@ module.exports = {
   labelsFor,
   priorityFrom,
   checkPriority,
+  checkArea,
+  relatedLabels,
   inheritedPriority,
   DEFAULT_PRIORITY,
   intentSlug,
