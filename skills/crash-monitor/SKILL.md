@@ -261,6 +261,10 @@ When the crash came from an existing GitHub issue that has **no** P label,
 add the same label to it. An issue that already carries one keeps it: a human
 set it, and this skill doesn't overrule a human's priority.
 
+File through `wi new --priority <P>` (plus `--area` in alate and loom). A raw
+create without the P label, or the area where the repo has areas, is refused
+by forge's filing hook (`standards/workflows.md` → "Filing an issue").
+
 **A missing label breaks the filing:** `gh issue create` refuses it, and the <!-- porcelain-ok: refused form -->
 REST create mints a stray label with that name. 4c and revert issues go
 to `Tessellate-Studio/litmus`, which had no P labels on 2026-09-19. Check

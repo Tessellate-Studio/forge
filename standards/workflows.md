@@ -654,6 +654,25 @@ forge predates the tool, do the same by hand: list the open issues
 check for a duplicate, then `gh api repos/<repo>/issues -f title=… -f body=… -f 'labels[]=<P>' -f 'labels[]=<type>'`
 with every label in the create call (one write, one notification).
 
+**What every new issue carries — one rule, every route — [enforced].**
+Exactly one priority label `P0`–`P3`, and in a repo that has area labels
+(alate, loom: `AREA` in `tools/labels/lib/labels.js`) one area label. The rule
+lives once, in `tools/labels/lib/filing.js`, and every filing route asks it:
+
+- **`wi new`** refuses without `--priority`, or without `--area` where areas exist.
+- **`dtq enqueue`** copies the area from the PR it verifies and the issues
+  that PR closes, as it copies the priority; `--area` overrides. A new test
+  that still has no area in alate or loom is refused with the fix named.
+- **A raw `gh issue create`** (or a REST POST to `repos/<o>/<r>/issues`) in a <!-- porcelain-ok: refused form -->
+  Tessellate-Studio repo is refused by the `PreToolUse` hook
+  `hooks/issue-filing.mjs` when its labels fall short, with the `wi new`
+  command to run instead. One that carries the labels passes; a payload read
+  from a file is not checked. Off: `FORGE_ISSUE_FILING_DISABLE=1`.
+
+_Why:_ in alate (2026-11-16) 54 of 87 open issues had no area label and 35 no
+P label, 24 of the no-area ones device tests: `wi new` checked, the other two
+routes did not (forge#188, forge#189).
+
 **A missing label breaks the create.** `gh issue create` refuses a label the <!-- porcelain-ok: refused form -->
 repo does not have, and the REST create mints a stray label with that name
 instead, so neither is safe in a repo with no `P1` label; not every repo has the

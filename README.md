@@ -161,6 +161,11 @@ the repo's `CLAUDE.md`, the skill for its work and the standards sections its
 task touches. Rule: `standards/workflows.md` →
 "Subagents start from forge". Off: `FORGE_SUBAGENT_BRIEFING_DISABLE=1`.
 
+`hooks/issue-filing.mjs` (`PreToolUse` on Bash/PowerShell) refuses a raw
+`gh issue create` in a Tessellate-Studio repo that lacks a P label, or an area
+label where the repo has areas, and names the `wi new` command instead. Rule:
+`standards/workflows.md` → "Filing an issue". Off: `FORGE_ISSUE_FILING_DISABLE=1`.
+
 `hooks/build-handoff.mjs` (`PostToolUse` on `ExitPlanMode`/`Skill`, and
 `UserPromptSubmit`) tells a session entering planning or research to continue in
 `/forge:build-feature` once it is done. Rule: `standards/workflows.md` →
