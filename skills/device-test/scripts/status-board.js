@@ -146,7 +146,7 @@ function renderRepo(result, opts) {
   if (silent.length > 0) {
     lines.push(
       chalk.red(
-        `  ⚠ ${silent.length} test(s) reopened with no comment saying why: add the reason, or close it again`
+        `  ⚠ ${silent.length} test(s) reopened with no reason: comment "Reopened: <why>", or close it again`
       )
     );
     silent.forEach(i =>
@@ -457,7 +457,9 @@ async function main() {
     // Fail closed, as `wip board` does (forge#215): a repo or device lock
     // that could not be read makes the whole board exit 1, so nothing that
     // scripts against dtq can read a partial board as a complete one.
-    const incomplete = results.some(r => r.error) || devices.some(d => d.error);
+    const incomplete =
+      results.some(r => r.error || (r.reopenErrors || []).length > 0) ||
+      devices.some(d => d.error);
     process.exitCode = incomplete ? 1 : 0;
 
     if (opts.json) {

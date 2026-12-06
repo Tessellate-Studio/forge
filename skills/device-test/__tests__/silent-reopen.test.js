@@ -1,6 +1,6 @@
 // forge#239: a closed test reopened with no comment saying why sat open for
 // eleven days (alate#1974), and every later drain read it as owner work. The
-// rule is a reason comment at the reopen; dtq flags a reopen without one.
+// rule is a `Reopened: <why>` comment; dtq flags a reopen without one.
 
 const {
   silentReopen,
@@ -37,14 +37,36 @@ describe('silentReopen (forge#239)', () => {
     expect(silentReopen(late)).not.toBeNull();
   });
 
-  it('a work-claim comment is not a reason', () => {
-    const t = fx.timeline.filter(
-      e =>
-        !(e.event === 'commented' && e.id !== 'claim') ||
-        e.created_at < '2026-11-25T12:42:32Z'
-    );
+  it('a work-claim comment straight after the reopen is not a reason', () => {
+    const t = without('reason');
     expect(t.some(e => e.id === 'claim')).toBe(true);
     expect(silentReopen(t)).toEqual({ reopenedAt: '2026-11-25T12:42:32.000Z' });
+  });
+
+  it('a reason posted later, in answer to the flag, clears it', () => {
+    const t = [
+      ...without('reason'),
+      {
+        event: 'commented',
+        created_at: '2026-12-06T10:00:00Z',
+        body: 'Reopened: the deck state step was never run.',
+      },
+    ];
+    expect(silentReopen(t)).toBeNull();
+  });
+
+  it('a comment sharing the close second, listed after it, is not the reason', () => {
+    expect(
+      silentReopen([
+        { event: 'closed', created_at: '2026-11-25T12:40:04Z' },
+        {
+          event: 'commented',
+          created_at: '2026-11-25T12:40:04Z',
+          body: 'Reopened later if the build moves.',
+        },
+        { event: 'reopened', created_at: '2026-11-25T12:41:00Z' },
+      ])
+    ).toEqual({ reopenedAt: '2026-11-25T12:41:00.000Z' });
   });
 
   it('a reason posted with the reopen (just before it, "Reopen with comment") counts', () => {
@@ -80,7 +102,11 @@ describe('silentReopen (forge#239)', () => {
       silentReopen([
         { event: 'closed', created_at: '2026-11-01T00:00:00Z' },
         { event: 'reopened', created_at: '2026-11-01T01:00:00Z' },
-        { event: 'commented', created_at: '2026-11-01T01:01:00Z', body: 'why' },
+        {
+          event: 'commented',
+          created_at: '2026-11-01T01:01:00Z',
+          body: 'Reopened: why',
+        },
         { event: 'closed', created_at: '2026-11-02T00:00:00Z' },
         { event: 'reopened', created_at: '2026-11-02T01:00:00Z' },
       ])
@@ -136,6 +162,22 @@ describe('flagSilentReopens — the board read (forge#239)', () => {
     expect(results[0].reopenErrors).toEqual([
       expect.stringMatching(/^alate#1: /),
     ]);
+  });
+
+  it('keeps at most four timeline reads in flight', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const run = async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return '[]';
+    };
+    const items = Array.from({ length: 10 }, (_, k) => item(k, STATUS.OPEN));
+    await flagSilentReopens([repoResult(items)], run);
+    expect(peak).toBe(4);
+    items.forEach(i => expect(i.silentReopen).toBeNull());
   });
 
   it('skips a repo that could not be read at all', async () => {

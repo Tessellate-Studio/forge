@@ -1587,12 +1587,12 @@ test in the same PR** — edit the Expect, add a comment, or close it
 a doc claim stale, fix it in the same PR" rule, applied to tests. Timeline
 cross-references make finding them a lookup rather than a search.
 
-**Reopening a closed test needs a comment saying why**, posted with the
-reopen (forge#239). A test reopened with no reason reads to every later
+**Reopening a closed test needs a comment saying why**, starting
+`Reopened:` (forge#239). A test reopened with no reason reads to every later
 drain as somebody's pending decision, and nobody can tell what is left to
-do. `dtq` flags an open test whose last reopen has no comment within ten
-minutes of it (a work-claim block does not count) as `REOPENED?`: add the
-reason, or close it again.
+do. `dtq` flags an open test as `REOPENED?` when no `Reopened…` comment
+follows its last close (one posted up to two minutes before the reopen, as
+"Reopen with comment" does, counts). Post the reason, or close it again.
 
 **Enqueue in the same session that ships the change.** A test written while
 the context is warm has real Steps and a real Expect; one written later from

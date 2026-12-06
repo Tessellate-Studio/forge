@@ -396,7 +396,8 @@ Classify every open test by its labels first, then (for the rest) by Steps:
   - **A request for a product change** (a missing state, a wording, a new
     behaviour) is not part of this test. File it at once as its own issue
     with `wi new` (`workflows.md` → "Filing an issue"): type `bug` or
-    `feature`, a P label, and a link back to the test and the comment. Post
+    `feature`, a P label, the area label (`--area`, required in alate and
+    loom), and a link back to the test and the comment. Post
     the new issue number on the test, then judge the test on its own steps
     alone. Never leave it as "needs a fix chip or a decision", and never hold
     the test open for it (alate#1974 sat eleven days on that line until the
