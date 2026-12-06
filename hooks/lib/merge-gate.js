@@ -434,6 +434,7 @@ async function prNumberFor(selector, repo, { run, currentBranch }) {
 }
 
 module.exports = {
+  stripHeredocBodies,
   classifyMergeCommand,
   looksLikeMerge,
   mergeTarget,

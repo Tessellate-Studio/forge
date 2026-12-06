@@ -1745,15 +1745,18 @@ unreadable one.
     --resume <id>`), a drain's `--holder` claim included, so nothing extra
     is set. A nested drain shares its parent's id: the hook keeps sessions
     apart, and two drains inside one session are still kept apart by rule 1.
-  - **Unreadable claims refuse** (fail closed). A refusal always re-reads;
-    a read is reused for 20 s only to allow, so a tap loop does not hammer
-    GitHub and a claim posted seconds ago is seen at once.
+  - **The earliest live claim holds the phone** (rule 1 below), so a
+    rival's later, losing claim never locks out the session that claimed
+    first. **Unreadable claims refuse** (fail closed). A refusal always
+    re-reads; a read is reused for 5 s, only to allow, so a tap loop does not
+    hammer GitHub. A takeover can therefore take up to 5 s to bite.
   - **Emergency override:** the owner starts Claude Code with
     `FORGE_ADB_GUARD=off` in its environment. It cannot be set from inside a
     command, and every command it lets through is appended to
     `~/.claude/forge-adb-guard.log`.
-  - **It reads wrapped calls too:** `bash -c`, `cmd /c`, `powershell
-    -Command`, `$( … )`, `xargs adb`, `$ADB`, and `node -e` / `python -c`
+  - **It reads wrapped calls too:** `bash -c` (and `-lc`), `cmd /c`,
+    `powershell -Command`, `$( … )`, `if adb …`, `xargs adb`, `$ADB`, a
+    heredoc or pipe into a shell, and `node -e` / `python -c`
     code that mentions adb (refused when it cannot tell). Also refused:
     `adb reverse`, `kill-server`, `disconnect` and `logcat -c`, which cut or
     wipe another session's link or evidence.

@@ -25,14 +25,10 @@ import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 
 const require = createRequire(import.meta.url);
-const {
-  MAY_TOUCH_A_PHONE,
-  phoneChanges,
-  connectedSerials,
-  targetDevice,
-  decide,
-} = require('./lib/adb-guard.js');
-const { withDeadline } = require('./lib/session-start.js');
+
+// The only work done for a command that cannot reach a phone: this test on
+// the raw payload, before parsing it or loading any library.
+const MAY_TOUCH_A_PHONE = /adb|tap-label|maestro/i;
 
 const execFileAsync = promisify(execFile);
 
@@ -45,10 +41,11 @@ const READ_DEADLINE_MS = 12_000;
 // hammer GitHub. A cached read is only ever used to ALLOW; a refusal always
 // re-reads, so a claim posted seconds ago is seen at once. One file per
 // session, and a timestamp from the future is no cache at all.
-const CACHE_TTL_MS = 20_000;
+const CACHE_TTL_MS = 5_000;
 const cacheFile = sessionId =>
   path.join(
-    os.tmpdir(),
+    os.homedir(),
+    '.claude',
     `forge-adb-guard-${String(sessionId).replace(/[^\w-]/g, '')}.json`
   );
 const OVERRIDE_LOG = path.join(os.homedir(), '.claude', 'forge-adb-guard.log');
@@ -95,6 +92,7 @@ const freshRead = async file => {
   const {
     readDeviceClaims,
   } = require('../skills/device-test/scripts/queue-lib.js');
+  const { withDeadline } = require('./lib/session-start.js');
   const read = await withDeadline(
     readDeviceClaims().catch(err => ({
       claims: [],
@@ -128,34 +126,32 @@ const connected = async () => {
         timeout: 3_000,
       }
     );
-    return connectedSerials(stdout);
+    return require('./lib/adb-guard.js').connectedSerials(stdout);
   } catch {
     return [];
   }
 };
 
 const main = async () => {
+  const raw = await readStdin();
+  if (!MAY_TOUCH_A_PHONE.test(raw)) {
+    return allow();
+  }
   let payload;
   try {
-    payload = JSON.parse(await readStdin());
+    payload = JSON.parse(raw);
   } catch {
-    allow(); // no tool call to judge
-    return;
+    return allow(); // no tool call to judge
   }
   const command = payload?.tool_input?.command;
-  if (
-    (payload?.tool_name !== 'Bash' && payload?.tool_name !== 'PowerShell') ||
-    typeof command !== 'string' ||
-    !MAY_TOUCH_A_PHONE.test(command)
-  ) {
-    allow();
-    return;
+  if (payload?.tool_name !== 'Bash' && payload?.tool_name !== 'PowerShell') {
+    return allow();
   }
+  const { phoneChanges, targetDevice, decide } = require('./lib/adb-guard.js');
 
   const changes = phoneChanges(command, process.env);
   if (!changes.length) {
-    allow();
-    return;
+    return allow();
   }
 
   if (String(process.env.FORGE_ADB_GUARD || '').toLowerCase() === 'off') {
@@ -170,8 +166,7 @@ const main = async () => {
     } catch {
       // The override still applies; the log is a record, not a gate.
     }
-    allow();
-    return;
+    return allow();
   }
 
   const serials = changes.some(c => !c.serial && !c.emulator)
@@ -181,8 +176,7 @@ const main = async () => {
     ...new Set(changes.map(c => targetDevice(c, serials)).filter(Boolean)),
   ];
   if (!devices.length) {
-    allow(); // emulators only
-    return;
+    return allow(); // emulators only
   }
 
   const sessionIds = [payload?.session_id, process.env.CLAUDE_CODE_SESSION_ID];
@@ -192,13 +186,11 @@ const main = async () => {
   const file = cacheFile(sessionIds.find(Boolean) || 'anonymous');
   const cached = cachedRead(file);
   if (cached && verdicts(cached).every(v => v.allow)) {
-    allow();
-    return;
+    return allow();
   }
   const refused = verdicts(await freshRead(file)).find(v => !v.allow);
   if (refused) {
-    deny(refused.message);
-    return;
+    return deny(refused.message);
   }
   allow();
 };

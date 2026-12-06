@@ -124,7 +124,7 @@ describe('which commands change a phone', () => {
   });
 });
 
-describe('the adversarial review of PR #238', () => {
+describe('the adversarial review (forge#237)', () => {
   it.each([
     "bash -c 'adb shell input tap 1 1'",
     'cmd /c "adb shell input tap 1 1"',
@@ -162,6 +162,26 @@ describe('the adversarial review of PR #238', () => {
     'adb exec-out screencap -p > shot.png',
   ])('reads only: %s', cmd => {
     expect(changes(cmd)).toBe(false);
+  });
+
+  it.each([
+    'if adb shell pm clear com.x; then echo ok; fi',
+    "bash -lc 'adb shell input tap 540 1200'",
+    "bash <<'EOF'\nadb shell pm clear com.tessellate.alate\nEOF",
+    'echo "adb shell input tap 1 2" | sh',
+    'bash <<< "adb shell input tap 1 2"',
+    '"$ADB_BIN" shell input tap 1 1',
+    'adb shell dumpsys deviceidle force-idle',
+    'adb shell dumpsys battery unplug',
+  ])('code review: changes: %s', cmd => {
+    expect(changes(cmd)).toBe(true);
+  });
+
+  it('keeps ${VAR} in one word: a variable serial reads as a serial', () => {
+    expect(changes('adb -s ${SERIAL} shell dumpsys window')).toBe(false);
+    expect(phoneChanges('adb -s ${EMU} shell input tap 1 1')[0].serial).toBe(
+      '${EMU}'
+    );
   });
 
   it('a named serial wins over -e', () => {
@@ -296,6 +316,18 @@ describe('whether this session may change the phone', () => {
     );
     expect(v.reason).toBe('held');
     expect(v.message).toMatch(/drain-aaaa/);
+  });
+
+  it('allows the session that claimed first while a rival claim posted later stands', () => {
+    const v = decide(
+      read([
+        claim({ id: 1, heldBy: 'drain-aaaa', sessionId: 'me' }),
+        claim({ id: 2, heldBy: 'drain-bbbb' }),
+      ]),
+      pixel,
+      ['me']
+    );
+    expect(v.allow).toBe(true);
   });
 
   it('a claim with no Device line by a non-drain does not hold the phone', () => {

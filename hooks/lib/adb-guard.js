@@ -11,7 +11,7 @@
 // session holds a live claim on that phone.
 //
 // THE RULE IS NOT RESTATED HERE. Who holds a phone is claim-lib's question
-// (deviceClaimVerdict, deviceHolder), read through queue-lib readDeviceClaims,
+// (deviceHolder), read through queue-lib readDeviceClaims,
 // the same read `dtq` and `wip claim --device` make. This file only adds the
 // two things the hook needs on top: a command classifier, and "which claims
 // are this session's".
@@ -20,13 +20,15 @@
 
 const {
   deviceFor,
-  deviceClaimVerdict,
   deviceHolder,
+  describeDeviceClaim,
 } = require('../../skills/device-test/scripts/claim-lib.js');
+const { stripHeredocBodies } = require('./merge-gate.js');
+const { isMine } = require('../../tools/work-claim/lib/claim.js');
 
 /** Cheap pre-check run on EVERY shell command: anything that cannot reach a
  *  phone skips the classifier entirely. */
-const MAY_TOUCH_A_PHONE = /\badb\b|tap-label|\bmaestro\b/i;
+const MAY_TOUCH_A_PHONE = /adb|tap-label|maestro/i;
 
 /** adb sub-commands that only read. Anything else (install, uninstall, push,
  *  reboot, root, emu, sideload, reverse, kill-server, disconnect, an unknown
@@ -82,6 +84,21 @@ const READ_ONLY_ON_DEVICE = new Set([
   'test',
 ]);
 
+/** `dumpsys battery unplug`, `dumpsys deviceidle force-idle` and the like
+ *  change the phone; any of these words makes a dumpsys call a change. */
+const DUMPSYS_SETTERS = new Set([
+  'set',
+  'unplug',
+  'reset',
+  'force-idle',
+  'force-inactive',
+  'unforce',
+  'step',
+  'enable',
+  'disable',
+  'whitelist',
+]);
+
 /** On-device commands that read only with this first argument and nothing
  *  else that changes state (`wm size` reads, `wm size 100x100` sets). */
 const READ_ONLY_VERB = {
@@ -104,6 +121,13 @@ const PREFIXES = new Set([
   'exec',
   'command',
   'nohup',
+  'nice',
+  'stdbuf',
+  'if',
+  'elif',
+  'while',
+  'until',
+  '!',
   'time',
   'env',
   'do',
@@ -115,11 +139,16 @@ const PREFIXES = new Set([
 
 /** Shells whose `-c` / `/c` / `-Command` argument is itself a command line. */
 const SHELLS = /^(bash|sh|zsh|dash|cmd|powershell|pwsh)(\.exe)?$/;
-const SHELL_FLAGS = /^(-c|\/c|\/k|-command|-c(o(m(m(a(n(d)?)?)?)?)?)?)$/i;
+const SHELL_FLAGS = /^(-[a-z]*c|\/c|\/k|-c(o(m(m(a(n(d)?)?)?)?)?)?)$/i;
 
 /** Interpreters whose code argument may call adb itself. */
 const INTERPRETERS = /^(node|python3?|py|perl|ruby|deno|bun)(\.exe)?$/;
 const CODE_FLAGS = /^(-e|-c|-p|-E|--eval|--print)$/;
+
+/** stdin handed to a shell or interpreter: `bash <<EOF`, `sh <<< "…"`,
+ *  `echo … | bash`, `python - <<EOF`. */
+const FEEDS_A_SHELL =
+  /\b(bash|sh|zsh|dash|pwsh|powershell|cmd|node|python3?|py|perl|ruby)(\.exe)?\b[^\n|;&]*<<|\|\s*(bash|sh|zsh|dash|pwsh|powershell|cmd|node|python3?|py|perl|ruby)(\.exe)?\b/i;
 
 /** A script that drives the phone itself, so running it is a tap. */
 const DRIVING_SCRIPT = /(^|[\\/])tap-label(\.js)?$/i;
@@ -127,19 +156,11 @@ const DRIVING_SCRIPT = /(^|[\\/])tap-label(\.js)?$/i;
 /**
  * Blank heredoc and PowerShell here-string bodies: they are data (a commit
  * message, a PR body, a file being written), never commands. Without this the
- * commit that documents `adb shell input` would be refused. Same terminator
- * rules as merge-gate's stripHeredocBodies.
+ * commit that documents `adb shell input` would be refused. Heredocs go
+ * through merge-gate's stripHeredocBodies; PowerShell here-strings are added.
  */
 function stripDataBlocks(text) {
-  return text
-    .replace(
-      /(<<-\s*)(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2[\s\S]*?^[ \t]*\3$/gm,
-      '$1$2$3$2\n$3'
-    )
-    .replace(
-      /(<<\s*)(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2[\s\S]*?^\3$/gm,
-      '$1$2$3$2\n$3'
-    )
+  return stripHeredocBodies(text)
     .replace(/@'\r?\n[\s\S]*?\r?\n'@/g, "@''@")
     .replace(/@"\r?\n[\s\S]*?\r?\n"@/g, '@""@');
 }
@@ -179,6 +200,21 @@ function segments(text) {
       word += text.slice(i + 1, end);
       inWord = true;
       i = end;
+    } else if (ch === '$' && (text[i + 1] === '{' || text[i + 1] === '(')) {
+      // ${VAR} and $( … ) stay one word; substitutions() reads $( … ) bodies.
+      const [open, close] = text[i + 1] === '{' ? ['{', '}'] : ['(', ')'];
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j++) {
+        if (text[j] === open) {
+          depth++;
+        } else if (text[j] === close && --depth === 0) {
+          break;
+        }
+      }
+      word += text.slice(i, j + 1);
+      inWord = true;
+      i = j;
     } else if (ch === '#' && !inWord) {
       const eol = text.indexOf('\n', i);
       i = eol === -1 ? text.length : eol - 1;
@@ -221,7 +257,8 @@ function substitutions(text) {
 }
 
 const base = word => word.split(/[\\/]/).pop().toLowerCase();
-const isAdb = word => base(word) === 'adb' || base(word) === 'adb.exe';
+const isAdb = word => /^adb(\.exe)?$/.test(base(word));
+const clearsLogcat = args => args.includes('-c') || args.includes('--clear');
 
 /** `$ADB`, `${ADB}`, `$env:ADB`: adb named through a variable. */
 const isAdbVariable = word => /^\$(\{?|env:)\w*adb\w*\}?$/i.test(word);
@@ -255,8 +292,11 @@ function changesOnDevice(words) {
     if ((name === 'sh' && seg[1] === '-c') || name === 'run-as') {
       return changesOnDevice(seg.slice(2));
     }
+    if (name === 'dumpsys') {
+      return seg.some(w => DUMPSYS_SETTERS.has(w));
+    }
     if (name === 'logcat') {
-      return seg.includes('-c') || seg.includes('--clear');
+      return clearsLogcat(seg);
     }
     const rule = READ_ONLY_VERB[name];
     if (rule) {
@@ -286,7 +326,7 @@ function adbInvocation(allArgs, assigned) {
   const sub = (args[i] || '').toLowerCase();
   let changes;
   if (sub === 'logcat') {
-    changes = args.includes('-c') || args.includes('--clear');
+    changes = clearsLogcat(args);
   } else if (READ_ONLY_ADB.has(sub) || sub.startsWith('wait-for-')) {
     changes = false;
   } else if (sub === 'shell' || sub === 'exec-out') {
@@ -409,7 +449,20 @@ function phoneChanges(command, env = {}) {
   if (typeof command !== 'string' || !MAY_TOUCH_A_PHONE.test(command)) {
     return [];
   }
-  return changesIn(stripDataBlocks(command), env, 0);
+  const found = changesIn(stripDataBlocks(command), env, 0);
+
+  // A heredoc, here-string or pipe INTO a shell or interpreter is a script,
+  // not data: read it unstripped, and read every quoted string in it that
+  // names adb as a command line of its own (`echo "adb …" | sh`).
+  if (FEEDS_A_SHELL.test(command)) {
+    const quoted = [...command.matchAll(/(['"])([^'"]*adb[^'"]*)\1/gi)].map(
+      m => m[2]
+    );
+    for (const text of [command, ...quoted]) {
+      found.push(...changesIn(text, env, 0));
+    }
+  }
+  return found;
 }
 
 /** `adb devices` output → the serials in state `device`. */
@@ -459,7 +512,9 @@ const OVERRIDE_HINT =
  */
 function decide(read, device, sessionIds) {
   const ids = (sessionIds || []).filter(Boolean);
-  const mine = c => Boolean(c.sessionId) && ids.includes(c.sessionId);
+
+  // wip's own ownership rule, asked once per id this session goes by.
+  const mine = c => ids.some(sessionId => isMine(c, { sessionId }));
   const claimCmd = `wip claim <repo>#<n> --device ${device.key}`;
   if (!ids.length) {
     return {
@@ -470,40 +525,45 @@ function decide(read, device, sessionIds) {
         `has no session id to match a device claim against. ${OVERRIDE_HINT}`,
     };
   }
-  const verdict = deviceClaimVerdict(read, device.key, mine);
-  if (verdict.reason === 'unreadable') {
+  const errors = (read && read.errors) || [];
+  if (errors.length) {
     return {
       allow: false,
       reason: 'unreadable',
       message:
         `Refused: this adb command changes the ${device.label}, and the device ` +
         'claims could not be read, so another session may be on it right now ' +
-        `(${verdict.errors.join(
-          '; '
-        )}). Re-run in a minute; do not drive the ` +
+        `(${errors.join('; ')}). Re-run in a minute; do not drive the ` +
         `phone another way. ${OVERRIDE_HINT}`,
     };
   }
-  if (verdict.reason === 'held') {
-    const h = verdict.holder;
-    const idle = h.idleMinutes === null ? '?' : `${Math.round(h.idleMinutes)}m`;
+
+  // The race rule, not just "anyone else holds it": the EARLIEST live claim
+  // on the phone is its holder (claim-lib deviceHolder, the verdict
+  // losesRaceTo gives), so a rival's later losing claim never locks out the
+  // session that claimed first.
+  const holder = deviceHolder(read.claims || [], device);
+  if (holder && mine(holder)) {
+    return { allow: true };
+  }
+  if (holder) {
+    // The board's own line for the holder, so a refusal and `dtq` agree.
     return {
       allow: false,
       reason: 'held',
       message:
-        `Refused: the ${device.label} is held by ${h.heldBy} (${h.testId}, ` +
-        `last touch ${idle} ago${
-          h.waitingOnHuman ? `, waiting on ${h.waitingOn}` : ''
-        }). Do not drive it. ${
-          h.sessionId ? `Holder: claude --resume ${h.sessionId}. ` : ''
+        `Refused: ${describeDeviceClaim(device, holder).replace(
+          /^🔒 /,
+          ''
+        )}. ` +
+        `Do not drive it. ${
+          holder.sessionId
+            ? `Holder: claude --resume ${holder.sessionId}. `
+            : ''
         }Queue your test behind it as a device-test issue (dtq enqueue) and let ` +
         `the drain run it. Only if the owner says its drain is gone: ` +
         `${claimCmd} --force.`,
     };
-  }
-  const holder = deviceHolder((read && read.claims) || [], device);
-  if (holder && mine(holder)) {
-    return { allow: true };
   }
   return {
     allow: false,
@@ -518,7 +578,6 @@ function decide(read, device, sessionIds) {
 }
 
 module.exports = {
-  MAY_TOUCH_A_PHONE,
   phoneChanges,
   connectedSerials,
   targetDevice,
