@@ -29,7 +29,9 @@ const {
 const MAY_TOUCH_A_PHONE = /\badb\b|tap-label|\bmaestro\b/i;
 
 /** adb sub-commands that only read. Anything else (install, uninstall, push,
- *  reboot, root, emu, sideload, an unknown one) changes the phone. */
+ *  reboot, root, emu, sideload, reverse, kill-server, disconnect, an unknown
+ *  one, or none at all as in `xargs adb`) changes the phone or another
+ *  session's link to it. */
 const READ_ONLY_ADB = new Set([
   'devices',
   'version',
@@ -40,19 +42,10 @@ const READ_ONLY_ADB = new Set([
   'logcat',
   'bugreport',
   'pull',
-  'forward',
-  'reverse',
   'start-server',
-  'kill-server',
-  'connect',
-  'disconnect',
-  'pair',
-  'mdns',
   'features',
   'host-features',
   'jdwp',
-  'track-devices',
-  'keygen',
 ]);
 
 /** adb's global options that take a value (`-s <serial>` is the one we read). */
@@ -65,7 +58,6 @@ const READ_ONLY_ON_DEVICE = new Set([
   'dumpsys',
   'logcat',
   'screencap',
-  'screenrecord', // records the screen to a file; does not drive the app
   'getprop',
   'pidof',
   'ps',
@@ -90,16 +82,47 @@ const READ_ONLY_ON_DEVICE = new Set([
   'test',
 ]);
 
-/** On-device commands that read only with a given first argument. */
+/** On-device commands that read only with this first argument and nothing
+ *  else that changes state (`wm size` reads, `wm size 100x100` sets). */
 const READ_ONLY_VERB = {
-  settings: new Set(['get', 'list']),
-  pm: new Set(['list', 'path', 'dump']),
-  uiautomator: new Set(['dump']),
-  wm: new Set(['size', 'density']),
+  settings: { verbs: new Set(['get', 'list']) },
+  pm: { verbs: new Set(['list', 'path', 'dump']) },
+  uiautomator: { verbs: new Set(['dump']) },
+  wm: { verbs: new Set(['size', 'density']), noMoreArgs: true },
 };
 
-/** A script that drives the phone itself, so a call to it is a tap. */
-const DRIVING_SCRIPTS = [/(^|[\\/])tap-label(\.js)?$/i];
+/** A unquoted redirect, kept as its own token: on the host it ends adb's
+ *  arguments, on the phone it writes a file. */
+const REDIRECT = '\u0000>';
+
+/** Words that may stand before a program and still leave it in command
+ *  position: `sudo adb`, `xargs -n1 adb`, `timeout 10 adb`, `do adb`. */
+const PREFIXES = new Set([
+  'sudo',
+  'xargs',
+  'timeout',
+  'exec',
+  'command',
+  'nohup',
+  'time',
+  'env',
+  'do',
+  'then',
+  'else',
+  'call',
+  'start-process',
+]);
+
+/** Shells whose `-c` / `/c` / `-Command` argument is itself a command line. */
+const SHELLS = /^(bash|sh|zsh|dash|cmd|powershell|pwsh)(\.exe)?$/;
+const SHELL_FLAGS = /^(-c|\/c|\/k|-command|-c(o(m(m(a(n(d)?)?)?)?)?)?)$/i;
+
+/** Interpreters whose code argument may call adb itself. */
+const INTERPRETERS = /^(node|python3?|py|perl|ruby|deno|bun)(\.exe)?$/;
+const CODE_FLAGS = /^(-e|-c|-p|-E|--eval|--print)$/;
+
+/** A script that drives the phone itself, so running it is a tap. */
+const DRIVING_SCRIPT = /(^|[\\/])tap-label(\.js)?$/i;
 
 /**
  * Blank heredoc and PowerShell here-string bodies: they are data (a commit
@@ -124,8 +147,10 @@ function stripDataBlocks(text) {
 /**
  * Split a shell command into segments of words. Quotes group (and are
  * removed); `;` `|` `&` `&&` `||` newlines, parentheses and braces end a
- * segment. Good enough for Bash and PowerShell alike: PowerShell's `&` call
- * operator simply starts a new segment whose first word is the program.
+ * segment; a `#` starting a word comments out the rest of the line; an
+ * unquoted `>` or `<` becomes the REDIRECT token. Good enough for Bash and
+ * PowerShell alike: PowerShell's `&` call operator simply starts a new
+ * segment whose first word is the program.
  */
 function segments(text) {
   const out = [];
@@ -154,10 +179,16 @@ function segments(text) {
       word += text.slice(i + 1, end);
       inWord = true;
       i = end;
+    } else if (ch === '#' && !inWord) {
+      const eol = text.indexOf('\n', i);
+      i = eol === -1 ? text.length : eol - 1;
     } else if (ch === '\\' && text[i + 1] === '\n') {
       i++; // line continuation
     } else if (/[;|&\n(){}`]/.test(ch)) {
       endSegment();
+    } else if (ch === '>' || ch === '<') {
+      endWord();
+      words.push(REDIRECT);
     } else if (/\s/.test(ch)) {
       endWord();
     } else {
@@ -192,6 +223,23 @@ function substitutions(text) {
 const base = word => word.split(/[\\/]/).pop().toLowerCase();
 const isAdb = word => base(word) === 'adb' || base(word) === 'adb.exe';
 
+/** `$ADB`, `${ADB}`, `$env:ADB`: adb named through a variable. */
+const isAdbVariable = word => /^\$(\{?|env:)\w*adb\w*\}?$/i.test(word);
+const isAssignment = word => /^[A-Za-z_]\w*=/.test(word);
+
+/** Is word `i` of the segment in command position (not an argument)? */
+function inCommandPosition(seg, i) {
+  return seg
+    .slice(0, i)
+    .every(
+      w =>
+        isAssignment(w) ||
+        PREFIXES.has(w.toLowerCase()) ||
+        /^-/.test(w) ||
+        /^\d+[smh]?$/.test(w)
+    );
+}
+
 /** Does a command run on the phone (`adb shell <these words>`) change it? */
 function changesOnDevice(words) {
   // `adb shell` alone is an interactive shell: anything can follow.
@@ -199,16 +247,20 @@ function changesOnDevice(words) {
     return true;
   }
   return segments(words.join(' ')).some(seg => {
+    if (seg.includes(REDIRECT)) {
+      return true; // writes a file on the phone
+    }
     const [cmd, verb] = seg;
     const name = base(cmd);
-    if (name === 'sh' && seg[1] === '-c') {
+    if ((name === 'sh' && seg[1] === '-c') || name === 'run-as') {
       return changesOnDevice(seg.slice(2));
     }
-    if (name === 'run-as') {
-      return changesOnDevice(seg.slice(2));
+    if (name === 'logcat') {
+      return seg.includes('-c') || seg.includes('--clear');
     }
-    if (READ_ONLY_VERB[name]) {
-      return !READ_ONLY_VERB[name].has(verb);
+    const rule = READ_ONLY_VERB[name];
+    if (rule) {
+      return !rule.verbs.has(verb) || (rule.noMoreArgs && seg.length > 2);
     }
     return !READ_ONLY_ON_DEVICE.has(name);
   });
@@ -216,8 +268,10 @@ function changesOnDevice(words) {
 
 /** One adb invocation's verdict: does it change the phone, and which serial
  *  does it name (null when it names none). */
-function adbInvocation(args, assigned) {
-  let serial = assigned || null;
+function adbInvocation(allArgs, assigned) {
+  const cut = allArgs.indexOf(REDIRECT);
+  const args = cut === -1 ? allArgs : allArgs.slice(0, cut);
+  let serial = null;
   let emulator = false;
   let i = 0;
   while (i < args.length && args[i].startsWith('-')) {
@@ -231,7 +285,9 @@ function adbInvocation(args, assigned) {
   }
   const sub = (args[i] || '').toLowerCase();
   let changes;
-  if (!sub || READ_ONLY_ADB.has(sub) || sub.startsWith('wait-for-')) {
+  if (sub === 'logcat') {
+    changes = args.includes('-c') || args.includes('--clear');
+  } else if (READ_ONLY_ADB.has(sub) || sub.startsWith('wait-for-')) {
     changes = false;
   } else if (sub === 'shell' || sub === 'exec-out') {
     let rest = args.slice(i + 1);
@@ -240,13 +296,111 @@ function adbInvocation(args, assigned) {
     }
     changes = changesOnDevice(rest);
   } else {
-    changes = true;
+    changes = true; // including no sub-command at all (`xargs adb`)
   }
-  return { changes, serial, emulator };
+
+  // A named serial wins over -e: only `adb -e` alone means the emulator.
+  return {
+    changes,
+    serial: serial || assigned || null,
+    emulator: emulator && !serial,
+  };
+}
+
+const change = (serial, what) => ({
+  changes: true,
+  serial: serial || null,
+  emulator: false,
+  what,
+});
+
+/** The phone changes one segment makes, recursing into `bash -c '…'`,
+ *  `cmd /c "…"`, `powershell -Command "…"` and interpreter code. */
+function segmentChanges(seg, env, depth) {
+  const found = [];
+
+  // ANDROID_SERIAL counts only as a prefix assignment, never as an argument.
+  const prefix = seg.slice(
+    0,
+    seg.findIndex(w => !isAssignment(w))
+  );
+  const assigned =
+    (prefix.find(w => w.startsWith('ANDROID_SERIAL=')) || '').slice(15) ||
+    env.ANDROID_SERIAL;
+  seg.forEach((word, i) => {
+    if (!inCommandPosition(seg, i)) {
+      return;
+    }
+    const name = base(word);
+    const rest = seg.slice(i + 1);
+    const what = seg.slice(i).join(' ');
+    if (isAdb(word) || isAdbVariable(word)) {
+      const call = adbInvocation(rest, assigned);
+      if (call.changes) {
+        found.push({ ...call, what });
+      }
+    } else if (SHELLS.test(name) && depth < 4) {
+      const at = rest.findIndex(w => SHELL_FLAGS.test(w));
+      if (at !== -1) {
+        // eslint-disable-next-line no-use-before-define
+        found.push(...changesIn(rest.slice(at + 1).join(' '), env, depth + 1));
+      }
+    } else if (INTERPRETERS.test(name)) {
+      const at = rest.findIndex(w => CODE_FLAGS.test(w));
+      const code = at === -1 ? '' : rest[at + 1] || '';
+      if (/\badb\b/i.test(code)) {
+        // Code that mentions adb is read for its quoted literals; when none
+        // reads as a change it still fails closed: the call may be built in
+        // a way no shell parser can see (`['adb', 'shell', 'input']`).
+        const literals = [
+          ...code.matchAll(/(['"`])([^'"`]*\badb\b[^'"`]*)\1/gi),
+        ].map(m => m[2]);
+        const inner = literals.flatMap(l =>
+          // eslint-disable-next-line no-use-before-define
+          changesIn(l, env, depth + 1)
+        );
+        found.push(...(inner.length ? inner : [change(assigned, what)]));
+      } else if (
+        rest.some(w => DRIVING_SCRIPT.test(w)) &&
+        !rest.includes('--check')
+      ) {
+        const script = rest.find(w => DRIVING_SCRIPT.test(w));
+        if (!rest.includes('--dry-run')) {
+          const at2 = rest.indexOf('--device');
+          found.push(
+            change(
+              (at2 !== -1 && rest[at2 + 1]) || assigned,
+              `${name} ${script}`
+            )
+          );
+        }
+      }
+    } else if (DRIVING_SCRIPT.test(word) && !rest.includes('--dry-run')) {
+      const at = rest.indexOf('--device');
+      found.push(change((at !== -1 && rest[at + 1]) || assigned, what));
+    } else if (
+      name === 'maestro' &&
+      rest[0] === 'test' &&
+      !rest.includes('--help')
+    ) {
+      found.push(change(assigned, what));
+    }
+  });
+  return found;
+}
+
+function changesIn(text, env, depth) {
+  const pieces = [text, ...substitutions(text)];
+  return pieces.flatMap(piece =>
+    segments(piece).flatMap(seg => segmentChanges(seg, env, depth))
+  );
 }
 
 /**
  * Every phone-changing call in a shell command, with the serial it names.
+ *
+ * It stops honest mistakes, not deliberate evasion: adb reached through an
+ * obfuscated name or from inside an arbitrary script is not seen.
  *
  * @returns {{ serial: string|null, emulator: boolean, what: string }[]}
  *   empty when the command changes no phone
@@ -255,50 +409,7 @@ function phoneChanges(command, env = {}) {
   if (typeof command !== 'string' || !MAY_TOUCH_A_PHONE.test(command)) {
     return [];
   }
-  const text = stripDataBlocks(command);
-  const pieces = [text, ...substitutions(text)];
-  const found = [];
-  for (const piece of pieces) {
-    for (const seg of segments(piece)) {
-      const assigned = (seg.find(w => /^ANDROID_SERIAL=/.test(w)) || '').slice(
-        'ANDROID_SERIAL='.length
-      );
-      seg.forEach((word, i) => {
-        if (isAdb(word)) {
-          const call = adbInvocation(
-            seg.slice(i + 1),
-            assigned || env.ANDROID_SERIAL
-          );
-          if (call.changes) {
-            found.push({ ...call, what: seg.slice(i).join(' ') });
-          }
-        } else if (DRIVING_SCRIPTS.some(re => re.test(word))) {
-          const at = seg.indexOf('--device', i);
-          const dryRun = seg.includes('--dry-run');
-          if (!dryRun) {
-            found.push({
-              changes: true,
-              serial:
-                (at !== -1 && seg[at + 1]) ||
-                assigned ||
-                env.ANDROID_SERIAL ||
-                null,
-              emulator: false,
-              what: seg.slice(i).join(' '),
-            });
-          }
-        } else if (base(word) === 'maestro' && seg[i + 1] === 'test') {
-          found.push({
-            changes: true,
-            serial: assigned || env.ANDROID_SERIAL || null,
-            emulator: false,
-            what: seg.slice(i).join(' '),
-          });
-        }
-      });
-    }
-  }
-  return found;
+  return changesIn(stripDataBlocks(command), env, 0);
 }
 
 /** `adb devices` output → the serials in state `device`. */

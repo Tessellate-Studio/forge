@@ -124,6 +124,60 @@ describe('which commands change a phone', () => {
   });
 });
 
+describe('the adversarial review of PR #238', () => {
+  it.each([
+    "bash -c 'adb shell input tap 1 1'",
+    'cmd /c "adb shell input tap 1 1"',
+    'powershell -c "adb shell input tap 1 1"',
+    'pwsh -Command "adb shell pm clear com.x"',
+    "node -e \"require('child_process').execSync('adb shell input tap 1 1')\"",
+    'python -c "import os; os.system(\'adb shell pm clear com.x\')"',
+    "python -c \"import subprocess; subprocess.run(['adb', 'shell', 'input'])\"",
+    'echo "shell input tap 1 1" | xargs adb',
+    '"$ADB" shell input tap 1 1',
+    'adb shell wm size 100x100',
+    'adb shell wm density 120',
+    'adb kill-server',
+    'adb disconnect',
+    'adb reverse tcp:8081 tcp:8081',
+    'adb logcat -c',
+    'adb shell logcat -c',
+    'adb shell "echo 0 > /sdcard/x"',
+  ])('changes: %s', cmd => {
+    expect(changes(cmd)).toBe(true);
+  });
+
+  it.each([
+    "bash -c 'adb devices'",
+    'grep -rn adb hooks/',
+    'rg -n "adb" .',
+    'Select-String -Pattern adb -Path x',
+    'cat skills/device-test/scripts/tap-label.js',
+    'git add skills/device-test/scripts/tap-label.js',
+    'node --check skills/device-test/scripts/tap-label.js',
+    'echo run adb shell input tap',
+    'maestro test --help',
+    'adb devices # then adb shell input tap 1 2',
+    'adb logcat -d 2>&1 | tail -5',
+    'adb exec-out screencap -p > shot.png',
+  ])('reads only: %s', cmd => {
+    expect(changes(cmd)).toBe(false);
+  });
+
+  it('a named serial wins over -e', () => {
+    const [c] = phoneChanges('adb -e -s 804KPSL1724518 shell input tap 1 1');
+    expect(c.emulator).toBe(false);
+    expect(targetDevice(c)).toBe(deviceFor('pixel'));
+  });
+
+  it('reads ANDROID_SERIAL only as a prefix assignment', () => {
+    const [c] = phoneChanges(
+      'adb shell input text ANDROID_SERIAL=emulator-5554'
+    );
+    expect(c.serial).toBeNull();
+  });
+});
+
 describe('which phone a change reaches', () => {
   const pixel = deviceFor('pixel');
 

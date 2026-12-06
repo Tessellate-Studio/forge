@@ -36,15 +36,21 @@ const { withDeadline } = require('./lib/session-start.js');
 
 const execFileAsync = promisify(execFile);
 
-// hooks.json gives the hook 15 s; the claim read gets 12, so a slow GitHub
-// ends in a clear refusal rather than the harness killing the hook.
+// hooks.json gives the hook 30 s: `adb devices` (3 s at most) plus the claim
+// read (12 s) plus node start-up, with room to spare, so a slow GitHub ends in
+// a clear refusal rather than the harness killing the hook.
 const READ_DEADLINE_MS = 12_000;
 
 // A tap loop runs one adb call per step: a fresh claim read on each would
 // hammer GitHub. A cached read is only ever used to ALLOW; a refusal always
-// re-reads, so a claim posted seconds ago is seen at once.
+// re-reads, so a claim posted seconds ago is seen at once. One file per
+// session, and a timestamp from the future is no cache at all.
 const CACHE_TTL_MS = 20_000;
-const CACHE_FILE = path.join(os.tmpdir(), 'forge-adb-guard-claims.json');
+const cacheFile = sessionId =>
+  path.join(
+    os.tmpdir(),
+    `forge-adb-guard-${String(sessionId).replace(/[^\w-]/g, '')}.json`
+  );
 const OVERRIDE_LOG = path.join(os.homedir(), '.claude', 'forge-adb-guard.log');
 
 const readStdin = async () => {
@@ -70,16 +76,17 @@ const deny = reason => {
   process.exit(0);
 };
 
-const cachedRead = () => {
+const cachedRead = file => {
   try {
-    const cached = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
-    return Date.now() - cached.at < CACHE_TTL_MS ? cached.read : null;
+    const cached = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const age = Date.now() - cached.at;
+    return age >= 0 && age < CACHE_TTL_MS ? cached.read : null;
   } catch {
     return null;
   }
 };
 
-const freshRead = async () => {
+const freshRead = async file => {
   const {
     setGhBudget,
     HOOK_GH_TIMEOUT_MS,
@@ -103,7 +110,7 @@ const freshRead = async () => {
   }
   if (!read.errors.length) {
     try {
-      fs.writeFileSync(CACHE_FILE, JSON.stringify({ at: Date.now(), read }));
+      fs.writeFileSync(file, JSON.stringify({ at: Date.now(), read }));
     } catch {
       // A cache that cannot be written only costs the next call a read.
     }
@@ -182,12 +189,13 @@ const main = async () => {
   const verdicts = read =>
     devices.map(device => decide(read, device, sessionIds));
 
-  const cached = cachedRead();
+  const file = cacheFile(sessionIds.find(Boolean) || 'anonymous');
+  const cached = cachedRead(file);
   if (cached && verdicts(cached).every(v => v.allow)) {
     allow();
     return;
   }
-  const refused = verdicts(await freshRead()).find(v => !v.allow);
+  const refused = verdicts(await freshRead(file)).find(v => !v.allow);
   if (refused) {
     deny(refused.message);
     return;

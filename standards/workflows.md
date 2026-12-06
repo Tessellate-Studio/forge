@@ -1752,9 +1752,14 @@ unreadable one.
     `FORGE_ADB_GUARD=off` in its environment. It cannot be set from inside a
     command, and every command it lets through is appended to
     `~/.claude/forge-adb-guard.log`.
-  - **What it cannot see:** adb reached through a variable (`$ADB shell …`)
-    or from inside a script other than `tap-label.js`. The claim rule still
-    applies there; the hook just cannot check it.
+  - **It reads wrapped calls too:** `bash -c`, `cmd /c`, `powershell
+    -Command`, `$( … )`, `xargs adb`, `$ADB`, and `node -e` / `python -c`
+    code that mentions adb (refused when it cannot tell). Also refused:
+    `adb reverse`, `kill-server`, `disconnect` and `logcat -c`, which cut or
+    wipe another session's link or evidence.
+  - **What it cannot see:** adb called from inside a script file other than
+    `tap-label.js`, or a deliberately disguised name. It stops honest
+    mistakes; the claim rule still applies where it cannot look.
 
 ## Docs stay lean — shipped items collapse to a one-line tombstone
 
