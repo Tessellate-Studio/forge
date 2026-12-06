@@ -201,6 +201,23 @@ Surface key trade-offs and ask for sign-off on:
 4. If this supersedes a prior decision, update the prior doc's status:
    "superseded by <type>-NNN-<new-slug>" and add the link.
 
+## Step 5 — Hand off to build-feature
+
+Planning is not the end of the work. Once the doc is accepted and the decision
+is to build or fix something, continue in `forge:build-feature` (Skill tool)
+in this session, passing the ask and the doc path
+(`memory/decisions/<type>-NNN-<slug>.md`). Its planning gate takes the doc as
+the planning input, so nothing is re-planned or re-researched.
+
+- **Triggered from build-feature?** You are already inside it: return to its
+  Step 1 with the doc reference (Step 4 item 3).
+- **The build belongs elsewhere** (another repo, or the user wants it apart)
+  → start a new session whose brief names the doc.
+- **Stop here only** when the user said to stop at the plan, or the decision
+  builds nothing. Say which in one line.
+
+Rule: [`workflows.md` → "Plans and research lead into build-feature"](${CLAUDE_PLUGIN_ROOT}/standards/workflows.md).
+
 ---
 
 ## What this skill does NOT do

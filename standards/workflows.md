@@ -894,6 +894,37 @@ content any more, because each is its own issue: claim it (`wip claim`)
 instead of checking a file. Full rule:
 [`anti-patterns.md` → "Concurrent branches collide in content"](./anti-patterns.md).
 
+## Plans and research lead into build-feature
+
+Owner, 2026-12-06: **once planning and research are done for a feature or
+fix, the session continues in `/forge:build-feature`.** Planning
+(`/forge:plan`, or an accepted plan-mode plan) and research (the plan skill's
+research phase, `deep-research`, or a researcher agent) produce the input;
+build-feature is where that input turns into acceptance criteria, TDD,
+verification and the status update. A session that builds straight from the
+chat after a plan skips all of that, and one that stops at the doc leaves the
+next session to rediscover what was decided.
+
+- **Hand off, don't restart.** Invoke `forge:build-feature` with the ask plus a
+  pointer to what was produced: the decision doc path
+  (`memory/decisions/<type>-NNN-<slug>.md`), the accepted plan, or the research
+  findings with their sources. Its planning gate (Step 0, item 8) takes that as
+  the planning input and does not re-plan or re-research.
+- **Same session where it fits.** The session that planned has the context;
+  hand off in place. When the build is its own task (another repo, or the user
+  wants it apart), start a new session whose brief names the decision doc.
+- **When not to hand off:** the user said to stop at the plan or the research,
+  or nothing is to be built (a decision to do nothing, a library comparison
+  for later). Say which in one line, so the stop is a choice, not a drop.
+
+**Enforced** by `hooks/build-handoff.mjs` (logic in
+`hooks/lib/build-handoff.js`): on an accepted plan (`ExitPlanMode`), on
+loading a plan or research skill, and on a typed `/plan` or `/research`
+command, it adds the handoff to the session's context. The skill texts say it
+too (plan Step 5); the hook covers research skills forge does not own and
+plan mode. **Not yet confirmed on a live run:** that `PostToolUse` fires for
+`ExitPlanMode` in every client. Off switch: `FORGE_BUILD_HANDOFF_DISABLE=1`.
+
 ## Subagents start from forge — the brief says what, forge says how
 
 Owner, 2026-11-24: **any subagent spun up reads forge and follows the skills

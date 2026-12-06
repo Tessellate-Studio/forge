@@ -161,6 +161,11 @@ the repo's `CLAUDE.md`, the skill for its work and the standards sections its
 task touches. Rule: `standards/workflows.md` →
 "Subagents start from forge". Off: `FORGE_SUBAGENT_BRIEFING_DISABLE=1`.
 
+`hooks/build-handoff.mjs` (`PostToolUse` on `ExitPlanMode`/`Skill`, and
+`UserPromptSubmit`) tells a session entering planning or research to continue in
+`/forge:build-feature` once it is done. Rule: `standards/workflows.md` →
+"Plans and research lead into build-feature". Off: `FORGE_BUILD_HANDOFF_DISABLE=1`.
+
 **Turning it off:**
 
 ```bash
