@@ -532,7 +532,8 @@ cmd /c "rmdir /s /q Z:\<dir>"; subst Z: /d` as a fallback for orphaned
    anything that is not built and shipped by CI). Four rules from the ALATE-2B
    chain (alate#1935, #1937, #1931, 2026-11-17):
    - **Look for the automation first.** Search open PRs and issues for the
-     deploy path (`gh pr list --search deploy`, the repo's workflows) before
+     deploy path (`gh api -X GET --paginate "repos/<repo>/pulls?state=open&per_page=100" --jq '.[] | select(.title | test("deploy"; "i")) | "#\(.number) \(.title)"'`,
+     and the repo's workflows) before
      deploying by hand. The hand deploy was done an hour before the open PR
      that automates it was found (alate#1934).
    - **A deploy ships everything merged since the last one, not only your
