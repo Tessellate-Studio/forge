@@ -725,8 +725,8 @@ For each OPEN item on the current app:
    a test with only owner-decided rows verified nothing, so it closes
    `not_planned` (withdrawn) with the same note:
    ```bash
-   gh api repos/Tessellate-Studio/<repo>/issues/<n>/comments -f body="<what ran, on which build, and what you saw>"
-   gh api -X PATCH repos/Tessellate-Studio/<repo>/issues/<n> -f state=closed -f state_reason=completed
+   forge-gh issue close <n> --repo <repo> --comment "<what ran, on which build, and what you saw>"
+   # all rows owner-decided: --reason not-planned
    ```
    Nothing to minimize: a closed issue is already out of the default view,
    which is what the minimize dance existed to fake.
@@ -745,7 +745,7 @@ For each OPEN item on the current app:
    next". The `device-test` issue itself stays **outside** the P scheme — no
    P label on a test, ever; roadmap-pulse excludes that queue:
    ```bash
-   gh api repos/Tessellate-Studio/<repo>/issues/<n>/labels -f "labels[]=$(forge-label failed --repo <repo> 2>/dev/null || echo failed)"
+   forge-gh label add <n> failed --repo <repo>    # sends the repo's live name for `failed`
    ```
    **A failure is open work, not a closed run.** The test is retired only when
    a later drain re-runs it after the fix lands and it passes — which is why

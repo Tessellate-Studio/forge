@@ -137,7 +137,7 @@ optional and discovered from the repo when absent.
 
 ## Planning docs
 
-- **Work items** — GitHub issues, P0–P3 (`gh api -X GET --paginate repos/{owner}/{repo}/issues -f state=open -f per_page=100 -f labels="$(forge-label P1 2>/dev/null || echo P1)" --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'`: labels may carry an emoji, so type the key through `forge-label`, RFD 005); check them
+- **Work items** — GitHub issues, P0–P3 (`forge-gh issue list --label P1`: it resolves the key to the repo's live label name, which may carry an emoji, RFD 005); check them
   before proposing "should we build X?". Owner yes/no → draft `decision` PRs.
 - `USER_PATHS.md` — happy + edge + uncovered user flows.
 - Open PRs labelled `manual run list` — every step only a human can do, with exact steps.

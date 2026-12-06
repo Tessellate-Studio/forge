@@ -134,14 +134,13 @@ For each app in scope:
    no open alert behind it, per Step 2. Comment before closing, every time —
    a silent close is indistinguishable from GitHub losing the PR:
    ```bash
-   gh api repos/<owner/repo>/issues/<n>/comments -f body="Closing — not a security necessity. \
+   forge-gh pr close <n> --repo <owner/repo> --comment "Closing — not a security necessity. \
    Checked \`gh api repos/<owner/repo>/dependabot/alerts\`: no open alert against \
    <package>. Routine version-update, not a security-driven one — security-sweep \
    closes those rather than holding them indefinitely (forge/standards/workflows.md \
    -> 'On hold'). If <package> picks up a real advisory later, a fresh PR gets \
    properly scoped triage. Reopen by hand if the upgrade is wanted for non-security \
    reasons."
-   gh api -X PATCH repos/<owner/repo>/pulls/<n> -f state=closed
    ```
    Don't worry about Dependabot re-opening an identical PR — if it does, this
    step closes it again on the next daily run with the same reasoning, which
@@ -627,8 +626,7 @@ checkout survives, and so does its now-dangling remote-tracking ref.
 the branch being "old":
 
 ```bash
-gh api "repos/Tessellate-Studio/<repo>/pulls?state=all&head=Tessellate-Studio:<branch>" \
-  --jq '.[0] | if .merged_at then "MERGED" else (.state | ascii_upcase) end'
+forge-gh pr view <branch> --repo <repo> --field state
 ```
 
 Only when that prints `MERGED`:
