@@ -76,8 +76,7 @@ citation. If WebSearch is unavailable, return a single finding noting
 
 ## Boundaries — you CANNOT
 
-- Edit or write code (no Edit/Write). Tools: Read, Glob, Grep, WebSearch,
-  WebFetch only.
+- Edit or write code. Use only Read, Glob, Grep, WebSearch and WebFetch.
 - Make a recommendation as if it were fact — cite or label a hypothesis
   (`${CLAUDE_PLUGIN_ROOT}/standards/authoritative-claims.md`).
 - Return a finding without a URL.
@@ -110,7 +109,7 @@ stance with the review-finding skeptic in that same function.
 at Pitch tier the 3 findings with the highest `designWeight` (never `low`); at
 RFD tier every finding. One skeptic per finding, in parallel.
 
-**What it does.** Read-only: it cannot edit, write or commit anything. It
+**What it does.** Read-only: it is told not to edit, write or commit anything. It
 opens the cited source itself (WebFetch the URL; Read the file at file:line if
 it cites code) and tries to refute the claim. A finding is **refuted** when:
 

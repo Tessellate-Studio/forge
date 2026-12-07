@@ -243,7 +243,7 @@ appear when something *else* fails.
 - [ ] **Worktree branch integration mechanics.** Cleanest way to bring the
   implementer's committed worktree branch onto the feature branch (cherry-pick /
   merge / rebase) — TBD against how Claude Code exposes the worktree ref.
-- [ ] **Real tool-level separation.** Prompt instruction is the only enforcement
+- [x] **Real tool-level separation.** Decided 2026-12-07 in ADR-004: accept prompt-level enforcement and stop claiming otherwise (`standards/workflows.md`, "Review-side agents are read-only by instruction"). Prompt instruction is the only enforcement
   today (Amendment 2, finding 6). Genuine enforcement needs `.claude/agents/`
   definitions with `tools:` frontmatter invoked via `agent(..., {agentType})` —
   but those files are per-repo and not plugin-portable, which is the same

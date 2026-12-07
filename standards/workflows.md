@@ -985,6 +985,22 @@ that is checked on a live run.
 
 Off switch: `FORGE_SUBAGENT_BRIEFING_DISABLE=1`.
 
+### Review-side agents are read-only by instruction, not by sandbox
+
+Owner, 2026-12-07 ([ADR-004](../memory/decisions/adr-004-agent-tool-separation-enforcement.md)):
+the researcher, reviewer, skeptic and verifier agents in
+`references/workflows/*.js` are **told** not to edit. Nothing stops them: a
+Workflow `agent()` call takes no tool list and no agent type, so every agent
+gets the session's tools. Write it that way. A prompt or doc says "do not
+edit" or "use only Read, Glob and Grep", never "cannot edit" or "Tools: …" as
+if it were a limit the runtime holds.
+
+What catches a breach: the implementer works in its own worktree
+(`isolation: 'worktree'`), the review gate fails closed, and the final diff is
+reviewed before merge. **Reopen ADR-004** when `agent()` gains an agent-type
+option: forge can already ship `agents/` definitions with a `tools:` list,
+since plugins load them as `forge:<name>`.
+
 ## Root-cause fixes, not band-aids
 
 Owner decision 2026-11-16; binds every session, agent and scheduled task.
