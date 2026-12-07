@@ -16,7 +16,8 @@
     "forge-issue-forms": "tools/issue-forms/cli.js",
     "forge-label": "tools/labels/cli.js",
     "forge-merge": "tools/merge/cli.js",
-    "forge-gh": "tools/forge-gh/cli.js"
+    "forge-gh": "tools/forge-gh/cli.js",
+    "forge-caveats": "tools/caveat-sweep/cli.js"
   },
   "files": [
     "index.js",
@@ -45,6 +46,8 @@
     "tools/merge/cli.js",
     "tools/forge-gh/lib/",
     "tools/forge-gh/cli.js",
+    "tools/caveat-sweep/lib/",
+    "tools/caveat-sweep/cli.js",
     "tools/checks-gate/lib/",
     "tools/checks-gate/cli.js",
     "tools/plugin-version/lib/",
@@ -86,7 +89,7 @@
     "./integrations": "./standards-cli/lib/integrations/index.js"
   },
   "scripts": {
-    "test": "npm run test:standards && npm run test:rubric && npm run test:workflows && npm run test:hooks && npm run test:brief && npm run test:device-test && npm run test:safe-merge && npm run test:checks-gate && npm run test:work-claim && npm run test:backlog-migrate && npm run test:labels && npm run test:work-item && npm run test:issue-forms && npm run test:plugin-version && npm run test:github-rest && npm run test:merge && npm run test:forge-gh",
+    "test": "npm run test:standards && npm run test:rubric && npm run test:workflows && npm run test:hooks && npm run test:brief && npm run test:device-test && npm run test:safe-merge && npm run test:checks-gate && npm run test:work-claim && npm run test:backlog-migrate && npm run test:labels && npm run test:work-item && npm run test:issue-forms && npm run test:plugin-version && npm run test:github-rest && npm run test:merge && npm run test:forge-gh && npm run test:caveat-sweep",
     "test:standards": "jest --config standards-cli/jest.config.js",
     "test:rubric": "jest --config rubric/jest.config.js",
     "test:workflows": "jest --config references/jest.config.js",
@@ -96,6 +99,7 @@
     "test:github-rest": "jest --config tools/github-rest/jest.config.js",
     "test:merge": "jest --config tools/merge/jest.config.js",
     "test:forge-gh": "jest --config tools/forge-gh/jest.config.js",
+    "test:caveat-sweep": "jest --config tools/caveat-sweep/jest.config.js",
     "test:safe-merge": "jest --config tools/safe-merge/jest.config.js",
     "test:checks-gate": "jest --config tools/checks-gate/jest.config.js",
     "test:work-claim": "jest --config tools/work-claim/jest.config.js",

@@ -134,28 +134,34 @@ Greppable markers, taken from real misses:
 ```
 unproven · not proven · unverified · still unobserved · never been run
 inferred rather than observed · does not cover · worth carrying · caveat
+not filed · re-check
 ```
+
+This block is also what the weekly sweep greps for
+(`tools/caveat-sweep`, below): add a word here and the sweep reads it.
 
 "I'll flag it" and "worth revisiting" are not homes. An issue number or a queue
 item is a home. If the caveat does not deserve one, it did not deserve writing
 down either — say nothing and move on.
 
-### If this fails again
+### It failed again, so it moved down a layer (forge#94)
 
 This section is **guidance**: it binds the skills that read these standards at
-preflight, not a hook that can refuse. So it has a stated escalation, because a
-rule with no escalation is a wish.
+preflight, not a hook that can refuse. Its stated escalation was: if a caveat is
+lost this way again, move it down a layer instead of restating it more firmly.
 
-**If a caveat is lost this way again, move it down a layer — do not restate
-this section more firmly.** The next layer is a scheduled sweep in the shape of
-`crash-monitor` / `security-sweep`: grep recent issue and PR comments for the
-vocabulary above, check each hit for an accompanying issue number, file what is
-untracked. Tracked as forge issue #94, which carries the full shape and the
-condition for closing it.
+It was. On alate#1589 (2026-11-18) a drain wrote *"Note, unverified and not
+filed: tapping the inbox 'Did it arrive?' row once opened a fit check for an
+unrelated link … Re-check on the next drain."* The issue closed on 2026-12-02
+with every step passing, and the re-check had no home.
 
-It is deliberately not built yet — enforcement written before the guidance has
-been shown to fail is over-fitting to one bad session. That judgement is the
-reason to keep it in an issue rather than in someone's head.
+**The backstop is now a weekly sweep:** `forge-caveats` (`tools/caveat-sweep/`)
+lists every issue and PR closed since the last run whose thread holds a sentence
+from the vocabulary above with no issue number or issue link in that sentence.
+roadmap-pulse runs it in its honesty pass (Step 1, "Caveat closed untracked")
+and, for each candidate, either finds it resolved later in the thread or files
+it with `wi new`. The gate above still applies at the moment of writing; the
+sweep catches what gets past it within a week rather than never.
 
 ### Why this is not covered by "label it a hypothesis"
 
