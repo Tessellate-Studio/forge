@@ -134,7 +134,7 @@ Greppable markers, taken from real misses:
 ```
 unproven · not proven · unverified · still unobserved · never been run
 inferred rather than observed · does not cover · worth carrying · caveat
-not filed · re-check
+not filed · not yet filed · re-check on the next
 ```
 
 This block is also what the weekly sweep greps for

@@ -20,16 +20,23 @@ const slug = r => (r.includes('/') ? r : `${OWNER}/${r}`);
 
 function parse(argv) {
   const opts = { repo: [], days: 8, json: false };
+  const value = (i, flag) => {
+    const v = argv[i];
+    if (v === undefined || v.startsWith('--')) {
+      throw new Error(`${flag} needs a value`);
+    }
+    return v;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') {
       opts.json = true;
     } else if (a === '--repo') {
-      opts.repo.push(argv[++i]);
+      opts.repo.push(value(++i, a));
     } else if (a === '--since') {
-      opts.since = argv[++i];
+      opts.since = value(++i, a);
     } else if (a === '--days') {
-      opts.days = Number(argv[++i]);
+      opts.days = Number(value(++i, a));
     } else {
       throw new Error(`unknown argument ${a}`);
     }

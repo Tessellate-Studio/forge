@@ -19,7 +19,7 @@ describe('vocabulary', () => {
         'unproven',
         'unverified',
         'not filed',
-        're-check',
+        're-check on the next',
         'does not cover',
       ])
     );
@@ -141,6 +141,8 @@ const byPath = {
       created_at: '2026-12-02T10:00:00Z',
     },
   ],
+  'pulls/77/reviews': [],
+  'pulls/77/comments': [],
   'issues/77/comments': [
     {
       body: 'Unverified on iOS, tracked in #80.',
@@ -177,6 +179,115 @@ describe('sweepRepo', () => {
       },
     ]);
   });
+});
+
+describe('review findings (forge#94 PR)', () => {
+  const self = { repo: 'Tessellate-Studio/alate', number: 1589 };
+
+  test('pointing at the closing item itself is not a home', () => {
+    expect(
+      untrackedHedges('Re-check on the next drain, in #1589.', hedge, self)
+    ).toHaveLength(1);
+    expect(
+      untrackedHedges('Re-check on the next drain, in alate#1589.', hedge, self)
+    ).toHaveLength(1);
+    expect(
+      untrackedHedges(
+        'Unverified, see https://github.com/Tessellate-Studio/alate/issues/1589#issuecomment-1.',
+        hedge,
+        self
+      )
+    ).toHaveLength(1);
+    expect(
+      untrackedHedges('Re-check on the next drain, in #2343.', hedge, self)
+    ).toEqual([]);
+    expect(
+      untrackedHedges('Re-check on the next drain, in loom#1589.', hedge, self)
+    ).toEqual([]);
+  });
+
+  test("alate's Re-check feature and a ticked task are not hedges (live-run noise)", () => {
+    expect(
+      untrackedHedges(
+        'Fixed: the Re-check path wrote `checkedAt` through `updateEntry`.',
+        hedge,
+        self
+      )
+    ).toEqual([]);
+    expect(
+      untrackedHedges(
+        '- [x] `api.ts`: like the stale re-check and sold-out purge, unverified before.',
+        hedge,
+        self
+      )
+    ).toEqual([]);
+  });
+
+  test('a step number or a colour is not a home', () => {
+    expect(untrackedHedges('Unverified on step #2.', hedge, self)).toHaveLength(
+      1
+    );
+    expect(
+      untrackedHedges('Colour #123456 unverified.', hedge, self)
+    ).toHaveLength(1);
+    expect(
+      untrackedHedges('Colour #abc123 unverified.', hedge, self)
+    ).toHaveLength(1);
+  });
+
+  test('word endings and "not yet filed" count', () => {
+    ['Two caveats remain.', 'Not yet filed: the crash.'].forEach(s =>
+      expect(untrackedHedges(s, hedge, self)).toEqual([s])
+    );
+  });
+
+  test("a PR's review bodies and inline review comments are read", async () => {
+    const run = args => {
+      const p = args.find(a => a.startsWith('repos/'));
+      if (p.includes('issues?state=closed')) {
+        return JSON.stringify({
+          number: 9,
+          title: 'pr',
+          body: '',
+          closed_at: '2026-12-03T00:00:00Z',
+          html_url: 'u/9',
+          pr: true,
+        });
+      }
+      if (p.includes('/reviews')) {
+        return JSON.stringify({
+          body: 'Approve; the iOS path is unverified.',
+          html_url: 'u/9#r',
+          created_at: '2026-12-02T00:00:00Z',
+        });
+      }
+      if (p.includes('pulls/9/comments')) {
+        return JSON.stringify({
+          body: 'This branch is never been run? Never been run on Android.',
+          html_url: 'u/9#rc',
+          created_at: '2026-12-02T00:00:00Z',
+        });
+      }
+      return '';
+    };
+    const found = await sweepRepo(
+      run,
+      'Tessellate-Studio/forge',
+      '2026-11-30',
+      hedge
+    );
+    expect(found[0].hits.map(h => h.url)).toEqual(['u/9#r', 'u/9#rc']);
+  });
+
+  test.each([['--repo'], ['--since'], ['--days'], ['--repo', '--json']])(
+    '%j with no value is a usage error',
+    async (...argv) => {
+      const errs = [];
+      const code = await main(argv, { err: s => errs.push(s), out: () => {} });
+      expect(code).toBe(2);
+      expect(errs.join()).toMatch(/needs a value/);
+    }
+  );
 });
 
 describe('a thread that cannot be read', () => {
