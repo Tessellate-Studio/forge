@@ -345,7 +345,7 @@ function researcherPrompt() {
       ? '3 rounds: (1) problem-space — how top orgs solve this class; (2) solution-space — tools, trade-offs, pitfalls; (3) validation — scale concerns, migrations, "moving away from X", "regret X".'
       : '2 rounds: (1) problem-space — how top orgs solve this class; (2) solution-space — tools, trade-offs, pitfalls.'
   return [
-    'You are a READ-ONLY researcher gathering prior art. Tools: Read, Glob, Grep, WebSearch, WebFetch. You cannot edit code.',
+    'You are a READ-ONLY researcher gathering prior art. Use only Read, Glob, Grep, WebSearch and WebFetch. Do not edit, write or commit anything.',
     `Task: ${task}`,
     `Run ${rounds}`,
     'Label every finding by source tier (authoritative > practitioner > community > marketing) and include a URL — unsourced is a hypothesis, not prior art. Surface evidence AGAINST the likely approach too. "No prior art found" is valid; never fabricate a citation. If WebSearch is unavailable, return one finding noting that and stop.',
@@ -374,7 +374,7 @@ function priorArtBlock(vetted, heading) {
 
 function crossRepoPrompt(findings) {
   return [
-    'You are mapping CROSS-REPO blast radius for an architecture change (RFD tier). Tools: Read, Glob, Grep only.',
+    'You are mapping CROSS-REPO blast radius for an architecture change (RFD tier). Use only Read, Glob and Grep. Do not edit, write or commit anything.',
     `Task: ${task}`,
     'Map which shared contracts, data models, endpoints, and consumers this touches across the Tessellate repos (alate ↔ loom ↔ shared). Read DATA_CONTRACT.md, shared/ types, and composed-endpoint definitions. Flag anything an existing consumer reads as a breaking change. Never shadow Shopify-owned fields.',
     priorArtBlock(findings, 'Research context'),
