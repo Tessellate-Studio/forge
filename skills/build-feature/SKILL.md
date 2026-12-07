@@ -152,6 +152,11 @@ as positions/proportions you can eyeball from a screenshot:
 - "Content fills to ≥~80% of the screen height; bottom margin ≤ ~15%."
 - "Tab labels legible (white text on the pill, no wash-out)."
 
+**Then add the standing design checks** in [`references/design-checks.md`](references/design-checks.md)
+to the list. They apply to every UI change whatever the ask says: both platforms,
+the same colour on both, a pill holds one line, nothing crowds an edge, every word
+says what it is, no empty band, and the largest text size.
+
 State these back to the user in one line so they can correct your reading of
 their intent early — that's far cheaper than discovering the misread after a
 build.
@@ -310,7 +315,9 @@ state without asking.
 
 This is the heart of the skill. With the screenshot open:
 
-1. **Measure each acceptance criterion.** Estimate element positions as a % of
+1. **Measure each acceptance criterion, and each standing design check**
+   ([`references/design-checks.md`](references/design-checks.md)), on the
+   Android AND the iOS screenshot. Estimate element positions as a % of
    screen height/width from the image (e.g. "wordmark top edge ≈ 10%", "button
    centre ≈ 52%", "gap between button and visual ≈ 21%"). Compare to the
    criteria. Write the verdict per criterion (pass/fail) — actual numbers, not
