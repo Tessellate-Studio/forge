@@ -262,8 +262,15 @@ const REPLY_NUDGE = ({ unmarked }) =>
       .slice(0, 8)
       .map(l => `  ${l.slice(0, 100)}`)
       .join('\n'),
-    `\n\nRestate the reply with exactly one of ${MARKERS.join(' ')}`,
-    ' at the start of each point, most urgent first. Do not redo any work.',
+
+    // The reply is already on the owner's screen when a Stop hook runs, so a
+    // full restatement prints it twice and pays for it twice (owner,
+    // 2026-12-08: "why are all sessions printing output twice?"). Ask for the
+    // missed lines alone.
+    `\n\nSend ONLY the lines listed above, each now starting with exactly one of ${MARKERS.join(
+      ' '
+    )}`,
+    '. Do not repeat the rest of the reply, add a preamble, or redo any work.',
   ].join('');
 
 module.exports = {

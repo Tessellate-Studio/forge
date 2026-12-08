@@ -1235,8 +1235,11 @@ marker from this fixed set:
   and subagent where forge is enabled, not only ones that read this file.
 - **Nudged on chat reports.** `hooks/reply-markers.mjs` (Stop) reads the
   final reply; when it has two or more top-level points and any lacks a
-  marker, it sends the agent back once to restate it. Shorter replies are
-  left alone, and a second miss is let through rather than looping.
+  marker, it sends the agent back once for the missed lines alone. The reply
+  is already on screen when a Stop hook runs, so a full restatement would
+  print it twice (owner, 2026-12-08). Shorter replies are left alone, and a
+  second miss is let through rather than looping. Mark every point the first
+  time: a column-0 `- ` line under a marked lead-in still counts as a point.
 - **No new markers.** A meaning the set cannot express goes in words, or is
   proposed to the owner as a change to this table.
 - **Summary only.** Code, logs, quoted output and tool narration stay
