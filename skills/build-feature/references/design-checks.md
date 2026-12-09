@@ -14,7 +14,11 @@ and Android boxes in a different colour from iOS.
 
 1. **Both platforms.** A layout, spacing or colour change is checked on an
    Android screenshot AND an iOS one. If the diff has a `Platform.OS` branch,
-   the report says why the two must differ. "Fixed on iOS" alone is not done.
+   the report says why the two must differ, and the reason is on the allowed
+   list in `standards/workflows.md` → "One change, both platforms" (an OS API
+   difference, or solid-for-glass on Android because Android has no blur).
+   Any other split is asked of the owner before the build. "Fixed on iOS"
+   alone is not done.
    Where only one platform can be screenshotted, the other is **not run**,
    and the report says so.
 2. **The same surface is the same colour on both.** Sample the surface's

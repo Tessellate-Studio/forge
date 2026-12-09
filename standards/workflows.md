@@ -1146,6 +1146,35 @@ Before writing acceptance criteria for such a rule:
 Put the matrix in the PR description. That lets the reviewer check coverage,
 not just correctness.
 
+## One change, both platforms — never an "Android fix" and an "iPhone fix"
+
+Owner decision 2026-12-09; binds every mobile app, session, agent and
+scheduled task. A change split into an Android part and an iOS part doubles
+the issues, PRs, device tests and train slots, and a solo founder carries all
+of them. So every change is **platform-agnostic**: one issue, one branch, one
+PR, one device test, and it ships to Android and iOS together.
+
+- **Never split by platform.** Do not file, title, branch, enqueue or report a
+  change as "(Android)" or "(iOS)". A bug seen on one phone is fixed for both:
+  first check whether the cause is shared (it usually is: alate 2026-12-07-ngx
+  was reported as iOS-fixed, Android-broken, and had one cause).
+- **A `Platform.OS` branch needs a reason from this list.** (1) An OS API that
+  behaves differently: push channels, keyboard events, Apple sign-in, the iOS
+  edge swipe, screen-reader announce, a native prop that the platforms map
+  differently. (2) A material the platform cannot render: Android cannot
+  render blur behind a translucent card, so glass is an opaque token there
+  (alate `homeMerged.solid`). That is the **only** visual exception.
+- **Any other split is the owner's decision**, asked before the build, never
+  invented during it. The PR body names the reason for every new
+  `Platform.OS` branch.
+- **One device test covers both platforms.** Its steps say which platform
+  each one needs only when the step itself is platform-only (an OS API from
+  the list above). A test that cannot run on one platform this sitting
+  reports that platform as not run; it is not split into two tests.
+- **A one-platform fix is not done.** "Fixed on iOS" with Android untouched,
+  or the reverse, is a half-fix (see "Every reported rule covers every
+  state", above).
+
 ## TDD — write tests first
 
 For any new feature or bug fix:
@@ -1514,6 +1543,10 @@ node tools/labels/bootstrap.js --repo <repo>   # idempotent; --dry-run first
   (`--behind-flag V2`) — optional. Either one stops this test holding the
   merge (above). Set them when they are true: they are the enqueuer's word,
   and the merge result repeats them.
+- **One test for both platforms** ("One change, both platforms", above).
+  Never enqueue an Android test and an iOS test for the same change; mark a
+  single step as platform-only only when the step uses an OS API that only
+  one platform has.
 - **`**Delivery:**`** — how it reaches the phone: production OTA
   (published/pending) | needs tag build v<x.y.z> | Expo Go | dev build | APK
   sideload.
