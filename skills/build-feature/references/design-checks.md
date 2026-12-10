@@ -16,7 +16,8 @@ and Android boxes in a different colour from iOS.
    Android screenshot AND an iOS one. If the diff has a `Platform.OS` branch,
    the report says why the two must differ, and the reason is on the allowed
    list in `standards/workflows.md` → "One change, both platforms" (an OS API
-   difference, or solid-for-glass on Android because Android has no blur).
+   difference, solid-for-glass on Android because Android has no blur, or a
+   per-platform colour the owner chose to match the screens).
    Any other split is asked of the owner before the build. "Fixed on iOS"
    alone is not done.
    Where only one platform can be screenshotted, the other is **not run**,
