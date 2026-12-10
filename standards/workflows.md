@@ -1163,7 +1163,14 @@ PR, one device test, and it ships to Android and iOS together.
   edge swipe, screen-reader announce, a native prop that the platforms map
   differently. (2) A material the platform cannot render: Android cannot
   render blur behind a translucent card, so glass is an opaque token there
-  (alate `homeMerged.solid`). That is the **only** visual exception.
+  (alate `homeMerged.solid`). A see-through gradient with no blur behind it
+  is not blur: it is drawn on both (alate#2456, owner 2026-12-10).
+  (3) A colour the owner chose per platform because the screens show the
+  same value differently: alate's photo ground (`photoGroundFor`, owner
+  2026-10-06, kept 2026-12-10). These are the **only** visual exceptions.
+- **A speed limit is not an exception.** A part that is too slow on one
+  platform gets a faster version that both platforms use, not a cut on one
+  of them (owner, 2026-12-10).
 - **Any other split is the owner's decision**, asked before the build, never
   invented during it. The PR body names the reason for every new
   `Platform.OS` branch.
