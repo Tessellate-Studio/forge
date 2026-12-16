@@ -19,8 +19,11 @@
 //  - `wip release` writes a tombstone ({ releasedAt }), and a read that
 //    started before it is never written over it, so a refresh in flight
 //    cannot bring a released phone back.
-//  - A refresh that fails records failedAt, and from then on the cached read
-//    answers nothing: the hook reads in line, and refuses if that fails too.
+//  - A refresh that fails records failedAt, and one that never lands (killed,
+//    crashed) counts as failed after REFRESH_GAP_MS: from then on the cached
+//    read answers nothing, so the hook reads in line and refuses if that
+//    fails too. A refresh that lands ends the throttle at once, so the next
+//    tap past FRESH_MS starts the next one.
 
 'use strict';
 
@@ -51,9 +54,16 @@ function cachePlan(cached, marker, now) {
   if (age < FRESH_MS) {
     return { use: cached.read, refresh: false };
   }
-  const busy =
-    Number.isFinite(m.refreshingAt) && now - m.refreshingAt < REFRESH_GAP_MS;
-  return { use: cached.read, refresh: !busy };
+
+  // A refresh is in flight while it is newer than the read it refreshes (a
+  // landed one stamps the read at or after it). One that has not landed
+  // within REFRESH_GAP_MS died without a word: treat it as failed.
+  if (Number.isFinite(m.refreshingAt) && m.refreshingAt > cached.at) {
+    return now - m.refreshingAt < REFRESH_GAP_MS
+      ? { use: cached.read, refresh: false }
+      : none;
+  }
+  return { use: cached.read, refresh: true };
 }
 
 /** May a read that started at `startedAt` be written over `current`? Never

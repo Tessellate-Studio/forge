@@ -43,14 +43,41 @@ describe('when a cached claim read may answer', () => {
     });
   });
 
-  it('does not start a second refresh while one is running', () => {
-    const now = at + 60_000;
+  it('does not start a second refresh while one is in flight', () => {
+    const now = at + 20_000;
+    expect(cachePlan({ at, read }, { refreshingAt: at + 10_000 }, now)).toEqual(
+      { use: read, refresh: false }
+    );
+  });
+
+  it('a refresh that landed ends the throttle at once (forge#254 review)', () => {
+    // The landed read is stamped at or after the refresh began.
+    const landed = at + 10_000;
     expect(
-      cachePlan({ at, read }, { refreshingAt: now - REFRESH_GAP_MS + 1 }, now)
-    ).toEqual({ use: read, refresh: false });
-    expect(
-      cachePlan({ at, read }, { refreshingAt: now - REFRESH_GAP_MS }, now)
+      cachePlan(
+        { at: landed, read },
+        { refreshingAt: landed },
+        landed + FRESH_MS
+      )
     ).toEqual({ use: read, refresh: true });
+  });
+
+  it('a refresh that never lands counts as failed (fail closed)', () => {
+    const started = at + 10_000;
+    expect(
+      cachePlan(
+        { at, read },
+        { refreshingAt: started },
+        started + REFRESH_GAP_MS - 1
+      ).use
+    ).toBe(read);
+    expect(
+      cachePlan(
+        { at, read },
+        { refreshingAt: started },
+        started + REFRESH_GAP_MS
+      )
+    ).toEqual(none);
   });
 
   it('a failed refresh after the read ends the lease (fail closed)', () => {

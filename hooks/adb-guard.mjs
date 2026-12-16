@@ -224,9 +224,19 @@ const main = async () => {
 };
 
 if (process.argv[2] === '--refresh' && process.argv[3]) {
-  freshRead(process.argv[3], { background: true }).finally(() =>
-    process.exit(0)
-  );
+  freshRead(process.argv[3], { background: true })
+    .catch(() => {
+      // A refresh that throws is a failed refresh: end the lease.
+      try {
+        fs.writeFileSync(
+          cacheLib().markerFile(process.argv[3]),
+          JSON.stringify({ failedAt: Date.now() })
+        );
+      } catch {
+        // cachePlan treats a refresh that never lands as failed anyway.
+      }
+    })
+    .finally(() => process.exit(0));
 } else {
   main().catch(err => {
     // Only a command already known to change a phone reaches anything that can
