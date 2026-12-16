@@ -1,11 +1,9 @@
-// The in-process REST runner (forge#255). A device-claim read used to spawn
-// one `gh` per queue repo plus one per claimed test, and on Windows each
-// spawn costs about as much as the request itself: 4.6 s for six claimed
-// tests on 2026-12-16, against 1.5 s for the same reads in one process.
+// The in-process `gh api` runner (forge#255; why: ../lib/http.js).
 //
 // Every test is offline: fetch and the token are injected.
 
-const { httpExec, UNANSWERED } = require('../lib/http');
+const { httpExec, ghToken, UNANSWERED } = require('../lib/http');
+const { isTransient } = require('../../work-claim/lib/claim');
 
 const res = (body, { status = 200, link } = {}) => ({
   ok: status >= 200 && status < 300,
@@ -140,12 +138,10 @@ describe('httpExec — gh api, answered in process', () => {
     });
     const error = await exec('gh', ['api', 'repos/o/r/issues']).catch(e => e);
     expect(error.message).toMatch(/UND_ERR_SOCKET.*repos\/o\/r\/issues/);
-    const { isTransient } = require('../../work-claim/lib/claim');
     expect(isTransient(error)).toBe(true);
   });
 
   it('asks gh for github.com’s token, the only host it is sent to', async () => {
-    const { ghToken } = require('../lib/http');
     const run = jest.fn((file, args, opts, cb) => cb(null, 'tok\n'));
     expect(await ghToken({ env: {}, run })).toBe('tok');
     expect(run.mock.calls[0][1]).toEqual([
@@ -157,7 +153,6 @@ describe('httpExec — gh api, answered in process', () => {
   });
 
   it('behind a proxy, or for another host, there is no token: gh answers', async () => {
-    const { ghToken } = require('../lib/http');
     const run = jest.fn();
     expect(
       await ghToken({ env: { GH_TOKEN: 'x', HTTPS_PROXY: 'http://p' }, run })

@@ -45,6 +45,31 @@ const { httpExec, UNANSWERED } = require('../../github-rest/lib/http');
 const execFileAsync = promisify(execFile);
 
 /**
+ * gh()'s default runner: a `gh api` GET is answered in this process
+ * (tools/github-rest/lib/http.js, forge#255), with no gh spawn per call;
+ * anything it cannot answer runs real gh. After GitHub refuses the token
+ * (401) every later call in this process goes to gh, which may hold a
+ * credential this process cannot see.
+ */
+const httpRun = httpExec();
+let httpRefused = false;
+
+async function ghRun(file, args, opts) {
+  if (!httpRefused) {
+    try {
+      return await httpRun(file, args, opts);
+    } catch (error) {
+      if (error.status === 401) {
+        httpRefused = true;
+      } else if (error.code !== UNANSWERED) {
+        throw error;
+      }
+    }
+  }
+  return execFileAsync(file, args, opts);
+}
+
+/**
  * How long a claim may go completely silent before it reads as abandoned.
  *
  * SEVEN DAYS, and the first version got this badly wrong at 90 minutes by
@@ -385,7 +410,7 @@ function timedOut(args, ms, cause) {
  * outlive its deadline) and NOT a 4xx (asking again gets the same answer).
  */
 const TRANSIENT =
-  /HTTP 5\d\d|\b50[0234]\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|other side closed|ENOTFOUND|socket hang up|connection reset|unexpected EOF|\bEOF\b|TLS handshake|i\/o timeout|no such host|could not resolve|secondary rate limit/i;
+  /HTTP 5\d\d|\b50[0234]\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT)|ENOTFOUND|socket hang up|connection reset|unexpected EOF|\bEOF\b|TLS handshake|i\/o timeout|no such host|could not resolve|secondary rate limit/i;
 
 function isTransient(error) {
   if (!error || error.killed || error.code === 'ENOENT') {
@@ -433,7 +458,7 @@ async function gh(
   args,
   {
     timeoutMs = ghBudgetMs,
-    run = execFileAsync,
+    run = ghRun,
     retries = ghBudgetMs > HOOK_GH_TIMEOUT_MS ? GH_RETRIES : 0,
     delayMs = GH_RETRY_DELAY_MS,
   } = {}
@@ -461,32 +486,6 @@ async function gh(
       throw error;
     }
   }
-}
-
-/**
- * gh() for a `gh api` GET, answered in this process when it can be
- * (tools/github-rest/lib/http.js, forge#255): no gh spawn per call, with
- * gh()'s own budget and retry rules. What it cannot answer, or a token GitHub
- * refuses, goes to real gh, and after a refusal every later call in this
- * process does too. A read GitHub fails in process is not asked twice: it
- * throws, as gh's failure would.
- */
-const httpRun = httpExec();
-let httpRefused = false;
-
-async function ghApi(args, opts = {}) {
-  if (!httpRefused) {
-    try {
-      return await gh(args, { ...opts, run: httpRun });
-    } catch (error) {
-      if (error.status === 401) {
-        httpRefused = true;
-      } else if (error.code !== UNANSWERED) {
-        throw error;
-      }
-    }
-  }
-  return gh(args, opts);
 }
 
 /**
@@ -831,7 +830,6 @@ module.exports = {
   describeClaim,
   claimDetails,
   gh,
-  ghApi,
   setGhBudget,
   HOOK_GH_TIMEOUT_MS,
   CLI_GH_TIMEOUT_MS,

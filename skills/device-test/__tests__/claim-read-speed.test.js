@@ -1,8 +1,6 @@
-// forge#255: a device-claim read used to spawn one `gh` per queue repo plus
-// one per claimed test. Measured 3.2-5.8 s on 2026-12-16, growing with each
-// claimed test, and dtq, `wip claim --device` and the adb guard all wait on
-// it. The default read now answers every call in this process: no gh spawn
-// per call, so its time is the network's, not one process per claimed test.
+// forge#255: a device-claim read spawned one `gh` per queue repo plus one
+// per claimed test, 3-6 s a read that grew with each claimed test. gh()
+// now answers a REST GET in process (tools/github-rest/lib/http.js).
 
 const fx = require('./fixtures/forge-233-claims.json');
 

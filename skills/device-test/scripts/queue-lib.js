@@ -22,7 +22,6 @@ const { resolveDevices } = require('./claim-lib');
 // The reasoning was written down once, in the module that did not need it.
 const {
   gh,
-  ghApi,
   checkGhReady,
   slugRepo,
   parseClaim,
@@ -245,7 +244,7 @@ async function fetchRepoQueue(repoDef) {
  * the drain's last act on it. Any repo that fails turns every device
  * UNREADABLE (resolveDevices), because the missing claim may be there.
  */
-async function fetchDeviceClaims(run = ghApi) {
+async function fetchDeviceClaims(run = gh) {
   const { claims, errors } = await readDeviceClaims(run);
   return resolveDevices(claims, errors);
 }
@@ -255,13 +254,8 @@ async function fetchDeviceClaims(run = ghApi) {
  * claimed device-test issue, plus one error per repo that failed. Split out
  * so `wip claim --device` asks the SAME question dtq answers, not a copy of
  * it (forge#215). `run` is for tests.
- *
- * Every call is answered in this process (claim.js ghApi, forge#255): it
- * used to spawn one gh per repo plus one per claimed test, 3-6 s a read
- * that grew with each claimed test, and dtq, `wip claim --device` and the
- * phone guard hook all wait on it.
  */
-async function readDeviceClaims(run = ghApi) {
+async function readDeviceClaims(run = gh) {
   const errors = [];
   const claims = [];
   await Promise.all(
