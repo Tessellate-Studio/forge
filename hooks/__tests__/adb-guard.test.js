@@ -402,6 +402,88 @@ describe('the hook entry point', () => {
     expect(out).toBe('');
   });
 
+  // forge#254: inside the lease the hook answers from its cache, with no
+  // GitHub read in line (a real read would find no claim for this session
+  // and refuse), and starts one background refresh.
+  it('answers from a leased read at once and marks one background refresh', () => {
+    const home = require('fs').mkdtempSync(
+      path.join(require('os').tmpdir(), 'lease-')
+    );
+    const { cacheFile } = require('../../tools/work-claim/lib/adb-guard-cache');
+    const now = new Date().toISOString();
+    const id = 9100000001;
+    const mine = parseClaim({
+      id,
+      html_url: `https://github.com/Tessellate-Studio/alate/issues/2286#issuecomment-${id}`,
+      body: claimBody({
+        heldBy: 'drain-ab12',
+        sessionId: 'lease-session',
+        host: 'spectre',
+        worktree: null,
+        branch: 'master',
+        device: 'pixel',
+        at: now,
+        lastTouch: now,
+      }),
+    });
+    const file = cacheFile('lease-session', home);
+    require('fs').mkdirSync(path.dirname(file), { recursive: true });
+    require('fs').writeFileSync(
+      file,
+      JSON.stringify({
+        at: Date.now() - 60_000,
+        read: { claims: [{ ...mine, testId: 'alate#2286' }], errors: [] },
+      })
+    );
+    const out = run(
+      {
+        tool_name: 'Bash',
+        session_id: 'lease-session',
+        tool_input: { command: 'adb -s 804KPSL1724518 shell input tap 1 2' },
+      },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        GH_TOKEN: 'invalid',
+        GH_HOST: 'invalid.invalid',
+      }
+    );
+    expect(out).toBe('');
+    const {
+      markerFile,
+      readJson,
+    } = require('../../tools/work-claim/lib/adb-guard-cache');
+    expect(readJson(markerFile(file))).toEqual(expect.anything());
+
+    // The background refresh cannot reach GitHub here, so it records a
+    // failure, and the lease ends: the next call reads in line and refuses
+    // (fail closed, forge#254 review).
+    const deadline = Date.now() + 30_000;
+    while (
+      !(readJson(markerFile(file)) || {}).failedAt &&
+      Date.now() < deadline
+    ) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+    expect(readJson(markerFile(file)).failedAt).toEqual(expect.any(Number));
+    const after = run(
+      {
+        tool_name: 'Bash',
+        session_id: 'lease-session',
+        tool_input: { command: 'adb -s 804KPSL1724518 shell input tap 1 2' },
+      },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        GH_TOKEN: 'invalid',
+        GH_HOST: 'invalid.invalid',
+      }
+    );
+    expect(JSON.parse(after).hookSpecificOutput.permissionDecision).toBe(
+      'deny'
+    );
+  }, 60_000);
+
   it('passes an emulator with no claim read', () => {
     expect(
       run({

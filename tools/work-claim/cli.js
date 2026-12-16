@@ -64,6 +64,7 @@ const {
 } = require('./lib/device-claim');
 const { stripCode, NOT_WAITING, clip, humanIdle } = require('./lib/protocol');
 const { createLabel } = require('../github-rest/lib/rest');
+const { dropCache } = require('./lib/adb-guard-cache');
 
 /**
  * "Is this claim mine?" compares session ids, or a named `--holder` (see
@@ -887,6 +888,11 @@ async function release(target, opts) {
       /* minimizing is cosmetic; RELEASED in the body is the source of truth */
     }
   }
+
+  // The adb guard trusts a read that showed this session on the phone for a
+  // lease (forge#254). Forget it now, so a released phone is refused on the
+  // very next adb call.
+  dropCache([me.sessionId]);
 
   // Only drop the label once no live claim is left — another session may
   // legitimately still be on the same item. Derived from what we already

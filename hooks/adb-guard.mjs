@@ -17,11 +17,12 @@
 // Read-only adb (devices, logcat, dumpsys, screencap, …) and every other
 // command pass after one regex test, with no network and no file read.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const require = createRequire(import.meta.url);
@@ -37,17 +38,10 @@ const execFileAsync = promisify(execFile);
 // a clear refusal rather than the harness killing the hook.
 const READ_DEADLINE_MS = 12_000;
 
-// A tap loop runs one adb call per step: a fresh claim read on each would
-// hammer GitHub. A cached read is only ever used to ALLOW; a refusal always
-// re-reads, so a claim posted seconds ago is seen at once. One file per
-// session, and a timestamp from the future is no cache at all.
-const CACHE_TTL_MS = 5_000;
-const cacheFile = sessionId =>
-  path.join(
-    os.homedir(),
-    '.claude',
-    `forge-adb-guard-${String(sessionId).replace(/[^\w-]/g, '')}.json`
-  );
+// A cached read is only ever used to ALLOW; a refusal always re-reads. When
+// it may answer, and when it is refreshed in the background, is
+// tools/work-claim/lib/adb-guard-cache.js (forge#254: a 5 s cache made a drain wait 14-38 s
+// per tap).
 const OVERRIDE_LOG = path.join(os.homedir(), '.claude', 'forge-adb-guard.log');
 
 const readStdin = async () => {
@@ -73,17 +67,33 @@ const deny = reason => {
   process.exit(0);
 };
 
-const cachedRead = file => {
+// Shared with `wip release`, which drops the read (forge#254).
+const cache = require('../tools/work-claim/lib/adb-guard-cache.js');
+
+// One detached read that rewrites the cache after this hook has answered, so
+// the next call sees any claim taken since. The marker, not the cache, records
+// it, so a tap loop starts one refresh and no read is ever rewritten here.
+const refreshInBackground = file => {
   try {
-    const cached = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const age = Date.now() - cached.at;
-    return age >= 0 && age < CACHE_TTL_MS ? cached.read : null;
+    fs.writeFileSync(
+      cache.markerFile(file),
+      JSON.stringify({ refreshingAt: Date.now() })
+    );
+    spawn(
+      process.execPath,
+      [fileURLToPath(import.meta.url), '--refresh', file],
+      {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      }
+    ).unref();
   } catch {
-    return null;
+    // No refresh only means the next call past the lease reads in line.
   }
 };
 
-const freshRead = async file => {
+const freshRead = async (file, { background = false } = {}) => {
   const {
     setGhBudget,
     HOOK_GH_TIMEOUT_MS,
@@ -93,25 +103,30 @@ const freshRead = async file => {
     readDeviceClaims,
   } = require('../skills/device-test/scripts/queue-lib.js');
   const { withDeadline } = require('./lib/session-start.js');
-  const read = await withDeadline(
+
+  // Stamped with the time it was ASKED, so a slow read never looks newer
+  // than a release that landed while it ran (forge#254 review).
+  const startedAt = Date.now();
+  const read = (await withDeadline(
     readDeviceClaims().catch(err => ({
       claims: [],
       errors: [err?.message ?? 'read failed'],
     })),
     READ_DEADLINE_MS
-  );
-  if (!read) {
-    return {
-      claims: [],
-      errors: [`no answer from GitHub in ${READ_DEADLINE_MS / 1000}s`],
-    };
-  }
-  if (!read.errors.length) {
-    try {
-      fs.writeFileSync(file, JSON.stringify({ at: Date.now(), read }));
-    } catch {
-      // A cache that cannot be written only costs the next call a read.
+  )) || {
+    claims: [],
+    errors: [`no answer from GitHub in ${READ_DEADLINE_MS / 1000}s`],
+  };
+  try {
+    if (!read.errors.length) {
+      if (cache.mayWrite(cache.readJson(file), startedAt)) {
+        fs.writeFileSync(file, JSON.stringify({ at: startedAt, read }));
+      }
+    } else if (background) {
+      cache.markFailed(file);
     }
+  } catch {
+    // A cache that cannot be written only costs the next call a read.
   }
   return read;
 };
@@ -183,9 +198,17 @@ const main = async () => {
   const verdicts = read =>
     devices.map(device => decide(read, device, sessionIds));
 
+  const { cachePlan, cacheFile, markerFile, readJson } = cache;
   const file = cacheFile(sessionIds.find(Boolean) || 'anonymous');
-  const cached = cachedRead(file);
-  if (cached && verdicts(cached).every(v => v.allow)) {
+  const plan = cachePlan(
+    readJson(file),
+    readJson(markerFile(file)),
+    Date.now()
+  );
+  if (plan.use && verdicts(plan.use).every(v => v.allow)) {
+    if (plan.refresh) {
+      refreshInBackground(file);
+    }
     return allow();
   }
   const refused = verdicts(await freshRead(file)).find(v => !v.allow);
@@ -195,12 +218,21 @@ const main = async () => {
   allow();
 };
 
-main().catch(err => {
-  // Only a command already known to change a phone reaches anything that can
-  // throw, so an error here fails closed.
-  deny(
-    `Refused: the adb guard errored while judging a phone-changing command ` +
-      `(${err?.message ?? 'unknown error'}). It fails closed. Re-run; if it ` +
-      'keeps failing, the owner can start Claude Code with FORGE_ADB_GUARD=off.'
-  );
-});
+if (process.argv[2] === '--refresh' && process.argv[3]) {
+  freshRead(process.argv[3], { background: true })
+    // A refresh that throws is a failed refresh too.
+    .catch(() => cache.markFailed(process.argv[3]))
+    .finally(() => process.exit(0));
+} else {
+  main().catch(err => {
+    // Only a command already known to change a phone reaches anything that can
+    // throw, so an error here fails closed.
+    deny(
+      `Refused: the adb guard errored while judging a phone-changing command ` +
+        `(${
+          err?.message ?? 'unknown error'
+        }). It fails closed. Re-run; if it ` +
+        'keeps failing, the owner can start Claude Code with FORGE_ADB_GUARD=off.'
+    );
+  });
+}
