@@ -64,7 +64,7 @@ const {
 } = require('./lib/device-claim');
 const { stripCode, NOT_WAITING, clip, humanIdle } = require('./lib/protocol');
 const { createLabel } = require('../github-rest/lib/rest');
-const { dropCache } = require('../../hooks/lib/adb-guard-cache');
+const { dropCache } = require('./lib/adb-guard-cache');
 
 /**
  * "Is this claim mine?" compares session ids, or a named `--holder` (see

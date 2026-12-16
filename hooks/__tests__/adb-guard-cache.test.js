@@ -18,7 +18,7 @@ const {
   markerFile,
   readJson,
   dropCache,
-} = require('../lib/adb-guard-cache');
+} = require('../../tools/work-claim/lib/adb-guard-cache');
 
 const read = { claims: [], errors: [] };
 const at = 1_000_000;

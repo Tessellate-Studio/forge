@@ -409,7 +409,7 @@ describe('the hook entry point', () => {
     const home = require('fs').mkdtempSync(
       path.join(require('os').tmpdir(), 'lease-')
     );
-    const { cacheFile } = require('../lib/adb-guard-cache');
+    const { cacheFile } = require('../../tools/work-claim/lib/adb-guard-cache');
     const now = new Date().toISOString();
     const id = 9100000001;
     const mine = parseClaim({
@@ -449,7 +449,10 @@ describe('the hook entry point', () => {
       }
     );
     expect(out).toBe('');
-    const { markerFile, readJson } = require('../lib/adb-guard-cache');
+    const {
+      markerFile,
+      readJson,
+    } = require('../../tools/work-claim/lib/adb-guard-cache');
     expect(readJson(markerFile(file))).toEqual(expect.anything());
 
     // The background refresh cannot reach GitHub here, so it records a
@@ -460,7 +463,7 @@ describe('the hook entry point', () => {
       !(readJson(markerFile(file)) || {}).failedAt &&
       Date.now() < deadline
     ) {
-      execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
     }
     expect(readJson(markerFile(file)).failedAt).toEqual(expect.any(Number));
     const after = run(

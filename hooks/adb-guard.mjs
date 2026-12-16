@@ -40,7 +40,7 @@ const READ_DEADLINE_MS = 12_000;
 
 // A cached read is only ever used to ALLOW; a refusal always re-reads. When
 // it may answer, and when it is refreshed in the background, is
-// lib/adb-guard-cache.js (forge#254: a 5 s cache made a drain wait 14-38 s
+// tools/work-claim/lib/adb-guard-cache.js (forge#254: a 5 s cache made a drain wait 14-38 s
 // per tap).
 const OVERRIDE_LOG = path.join(os.homedir(), '.claude', 'forge-adb-guard.log');
 
@@ -67,7 +67,8 @@ const deny = reason => {
   process.exit(0);
 };
 
-const cacheLib = () => require('./lib/adb-guard-cache.js');
+// Shared with `wip release`, which drops the read (forge#254).
+const cache = require('../tools/work-claim/lib/adb-guard-cache.js');
 
 // One detached read that rewrites the cache after this hook has answered, so
 // the next call sees any claim taken since. The marker, not the cache, records
@@ -75,7 +76,7 @@ const cacheLib = () => require('./lib/adb-guard-cache.js');
 const refreshInBackground = file => {
   try {
     fs.writeFileSync(
-      cacheLib().markerFile(file),
+      cache.markerFile(file),
       JSON.stringify({ refreshingAt: Date.now() })
     );
     spawn(
@@ -102,7 +103,6 @@ const freshRead = async (file, { background = false } = {}) => {
     readDeviceClaims,
   } = require('../skills/device-test/scripts/queue-lib.js');
   const { withDeadline } = require('./lib/session-start.js');
-  const { mayWrite, markerFile, readJson } = cacheLib();
 
   // Stamped with the time it was ASKED, so a slow read never looks newer
   // than a release that landed while it ran (forge#254 review).
@@ -119,16 +119,11 @@ const freshRead = async (file, { background = false } = {}) => {
   };
   try {
     if (!read.errors.length) {
-      if (mayWrite(readJson(file), startedAt)) {
+      if (cache.mayWrite(cache.readJson(file), startedAt)) {
         fs.writeFileSync(file, JSON.stringify({ at: startedAt, read }));
       }
     } else if (background) {
-      // A failed refresh ends the lease: the next call reads in line and
-      // refuses if that fails too (fail closed).
-      fs.writeFileSync(
-        markerFile(file),
-        JSON.stringify({ failedAt: Date.now() })
-      );
+      cache.markFailed(file);
     }
   } catch {
     // A cache that cannot be written only costs the next call a read.
@@ -203,7 +198,7 @@ const main = async () => {
   const verdicts = read =>
     devices.map(device => decide(read, device, sessionIds));
 
-  const { cachePlan, cacheFile, markerFile, readJson } = cacheLib();
+  const { cachePlan, cacheFile, markerFile, readJson } = cache;
   const file = cacheFile(sessionIds.find(Boolean) || 'anonymous');
   const plan = cachePlan(
     readJson(file),
@@ -225,17 +220,8 @@ const main = async () => {
 
 if (process.argv[2] === '--refresh' && process.argv[3]) {
   freshRead(process.argv[3], { background: true })
-    .catch(() => {
-      // A refresh that throws is a failed refresh: end the lease.
-      try {
-        fs.writeFileSync(
-          cacheLib().markerFile(process.argv[3]),
-          JSON.stringify({ failedAt: Date.now() })
-        );
-      } catch {
-        // cachePlan treats a refresh that never lands as failed anyway.
-      }
-    })
+    // A refresh that throws is a failed refresh too.
+    .catch(() => cache.markFailed(process.argv[3]))
     .finally(() => process.exit(0));
 } else {
   main().catch(err => {

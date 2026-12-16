@@ -91,6 +91,15 @@ const readJson = file => {
   }
 };
 
+/** A background refresh that failed: the lease ends (fail closed). */
+function markFailed(file, now = Date.now()) {
+  try {
+    fs.writeFileSync(markerFile(file), JSON.stringify({ failedAt: now }));
+  } catch {
+    // cachePlan treats a refresh that never lands as failed anyway.
+  }
+}
+
 /** `wip release`: leave a tombstone in place of the read, so the next adb
  *  call re-reads and no refresh already running can write an older read. */
 function dropCache(sessionIds, home, now = Date.now()) {
@@ -119,5 +128,6 @@ module.exports = {
   cacheFile,
   markerFile,
   readJson,
+  markFailed,
   dropCache,
 };
