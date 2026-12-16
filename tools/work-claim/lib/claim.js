@@ -40,6 +40,8 @@ const {
   createClaimProtocol,
 } = require('./protocol');
 
+const { httpExec, UNANSWERED } = require('../../github-rest/lib/http');
+
 const execFileAsync = promisify(execFile);
 
 /**
@@ -462,6 +464,32 @@ async function gh(
 }
 
 /**
+ * gh() for a `gh api` GET, answered in this process when it can be
+ * (tools/github-rest/lib/http.js, forge#255): no gh spawn per call, with
+ * gh()'s own budget and retry rules. What it cannot answer, or a token GitHub
+ * refuses, goes to real gh, and after a refusal every later call in this
+ * process does too. A read GitHub fails in process is not asked twice: it
+ * throws, as gh's failure would.
+ */
+const httpRun = httpExec();
+let httpRefused = false;
+
+async function ghApi(args, opts = {}) {
+  if (!httpRefused) {
+    try {
+      return await gh(args, { ...opts, run: httpRun });
+    } catch (error) {
+      if (error.status === 401) {
+        httpRefused = true;
+      } else if (error.code !== UNANSWERED) {
+        throw error;
+      }
+    }
+  }
+  return gh(args, opts);
+}
+
+/**
  * Can `gh` reach the API? Asked by making a call, not by `gh auth status`.
  *
  * `gh auth status` checks the token against gh's own store. Cloud sessions
@@ -803,6 +831,7 @@ module.exports = {
   describeClaim,
   claimDetails,
   gh,
+  ghApi,
   setGhBudget,
   HOOK_GH_TIMEOUT_MS,
   CLI_GH_TIMEOUT_MS,
