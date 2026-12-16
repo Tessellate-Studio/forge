@@ -67,22 +67,16 @@ const deny = reason => {
   process.exit(0);
 };
 
-const readCache = file => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-};
+const cacheLib = () => require('./lib/adb-guard-cache.js');
 
 // One detached read that rewrites the cache after this hook has answered, so
-// the next call sees any claim taken since. Marked first, so a tap loop starts
-// one refresh, not one per tap.
-const refreshInBackground = (file, cached) => {
+// the next call sees any claim taken since. The marker, not the cache, records
+// it, so a tap loop starts one refresh and no read is ever rewritten here.
+const refreshInBackground = file => {
   try {
     fs.writeFileSync(
-      file,
-      JSON.stringify({ ...cached, refreshingAt: Date.now() })
+      cacheLib().markerFile(file),
+      JSON.stringify({ refreshingAt: Date.now() })
     );
     spawn(
       process.execPath,
@@ -98,7 +92,7 @@ const refreshInBackground = (file, cached) => {
   }
 };
 
-const freshRead = async file => {
+const freshRead = async (file, { background = false } = {}) => {
   const {
     setGhBudget,
     HOOK_GH_TIMEOUT_MS,
@@ -108,25 +102,36 @@ const freshRead = async file => {
     readDeviceClaims,
   } = require('../skills/device-test/scripts/queue-lib.js');
   const { withDeadline } = require('./lib/session-start.js');
-  const read = await withDeadline(
+  const { mayWrite, markerFile, readJson } = cacheLib();
+
+  // Stamped with the time it was ASKED, so a slow read never looks newer
+  // than a release that landed while it ran (forge#254 review).
+  const startedAt = Date.now();
+  const read = (await withDeadline(
     readDeviceClaims().catch(err => ({
       claims: [],
       errors: [err?.message ?? 'read failed'],
     })),
     READ_DEADLINE_MS
-  );
-  if (!read) {
-    return {
-      claims: [],
-      errors: [`no answer from GitHub in ${READ_DEADLINE_MS / 1000}s`],
-    };
-  }
-  if (!read.errors.length) {
-    try {
-      fs.writeFileSync(file, JSON.stringify({ at: Date.now(), read }));
-    } catch {
-      // A cache that cannot be written only costs the next call a read.
+  )) || {
+    claims: [],
+    errors: [`no answer from GitHub in ${READ_DEADLINE_MS / 1000}s`],
+  };
+  try {
+    if (!read.errors.length) {
+      if (mayWrite(readJson(file), startedAt)) {
+        fs.writeFileSync(file, JSON.stringify({ at: startedAt, read }));
+      }
+    } else if (background) {
+      // A failed refresh ends the lease: the next call reads in line and
+      // refuses if that fails too (fail closed).
+      fs.writeFileSync(
+        markerFile(file),
+        JSON.stringify({ failedAt: Date.now() })
+      );
     }
+  } catch {
+    // A cache that cannot be written only costs the next call a read.
   }
   return read;
 };
@@ -198,13 +203,16 @@ const main = async () => {
   const verdicts = read =>
     devices.map(device => decide(read, device, sessionIds));
 
-  const { cachePlan, cacheFile } = require('./lib/adb-guard-cache.js');
+  const { cachePlan, cacheFile, markerFile, readJson } = cacheLib();
   const file = cacheFile(sessionIds.find(Boolean) || 'anonymous');
-  const cached = readCache(file);
-  const plan = cachePlan(cached, Date.now());
+  const plan = cachePlan(
+    readJson(file),
+    readJson(markerFile(file)),
+    Date.now()
+  );
   if (plan.use && verdicts(plan.use).every(v => v.allow)) {
     if (plan.refresh) {
-      refreshInBackground(file, cached);
+      refreshInBackground(file);
     }
     return allow();
   }
@@ -216,7 +224,9 @@ const main = async () => {
 };
 
 if (process.argv[2] === '--refresh' && process.argv[3]) {
-  freshRead(process.argv[3]).finally(() => process.exit(0));
+  freshRead(process.argv[3], { background: true }).finally(() =>
+    process.exit(0)
+  );
 } else {
   main().catch(err => {
     // Only a command already known to change a phone reaches anything that can

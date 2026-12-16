@@ -449,10 +449,37 @@ describe('the hook entry point', () => {
       }
     );
     expect(out).toBe('');
-    expect(
-      JSON.parse(require('fs').readFileSync(file, 'utf8')).refreshingAt
-    ).toEqual(expect.any(Number));
-  });
+    const { markerFile, readJson } = require('../lib/adb-guard-cache');
+    expect(readJson(markerFile(file))).toEqual(expect.anything());
+
+    // The background refresh cannot reach GitHub here, so it records a
+    // failure, and the lease ends: the next call reads in line and refuses
+    // (fail closed, forge#254 review).
+    const deadline = Date.now() + 30_000;
+    while (
+      !(readJson(markerFile(file)) || {}).failedAt &&
+      Date.now() < deadline
+    ) {
+      execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+    }
+    expect(readJson(markerFile(file)).failedAt).toEqual(expect.any(Number));
+    const after = run(
+      {
+        tool_name: 'Bash',
+        session_id: 'lease-session',
+        tool_input: { command: 'adb -s 804KPSL1724518 shell input tap 1 2' },
+      },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        GH_TOKEN: 'invalid',
+        GH_HOST: 'invalid.invalid',
+      }
+    );
+    expect(JSON.parse(after).hookSpecificOutput.permissionDecision).toBe(
+      'deny'
+    );
+  }, 60_000);
 
   it('passes an emulator with no claim read', () => {
     expect(
