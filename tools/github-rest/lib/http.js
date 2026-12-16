@@ -53,7 +53,11 @@ function ghToken({ env = process.env, run = execFile, timeoutMs = 5000 } = {}) {
   return new Promise(resolve =>
     run(
       'gh',
-      ['auth', 'token'],
+
+      // --hostname: the token must be github.com's, the only host it is sent
+      // to. Bare `gh auth token` answers for gh's default host, which is a
+      // GitHub Enterprise host when that is the only login (review, #255).
+      ['auth', 'token', '--hostname', 'github.com'],
       { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
       (error, stdout) => resolve(error ? null : String(stdout).trim() || null)
     )
@@ -80,10 +84,15 @@ async function httpError(response, url) {
   );
 }
 
-/** One GET. An aborted `signal` (the call's whole budget) reads like a
- *  killed gh child, as gh()'s timeout path expects. */
+/**
+ * One GET: its parsed page and the next page's URL. The body is read inside
+ * the same catch as the request, so a connection dropped mid-body fails the
+ * same way as one dropped before it. An aborted `signal` (the call's whole
+ * budget) reads like a killed gh child, as gh()'s timeout path expects.
+ */
 async function get(fetchImpl, url, token, signal) {
   let response;
+  let text;
   try {
     response = await fetchImpl(url, {
       headers: {
@@ -94,6 +103,7 @@ async function get(fetchImpl, url, token, signal) {
       },
       signal,
     });
+    text = response.ok ? await response.text() : null;
   } catch (error) {
     if (signal && signal.aborted) {
       throw Object.assign(new Error(`timed out: GET ${url}`), { killed: true });
@@ -108,7 +118,10 @@ async function get(fetchImpl, url, token, signal) {
   if (!response.ok) {
     throw await httpError(response, url);
   }
-  return response;
+  return {
+    page: JSON.parse(text),
+    next: nextLink(response.headers.get('link')),
+  };
 }
 
 /**
@@ -145,13 +158,12 @@ function httpExec({
       if (!url.startsWith(`${API}/`)) {
         throw new Error(`refusing a next link off the API host: ${url}`);
       }
-      const response = await get(fetchImpl, url, bearer, signal);
-      const page = JSON.parse(await response.text());
+      const { page, next } = await get(fetchImpl, url, bearer, signal);
       if (!paginate || !Array.isArray(page)) {
         return { stdout: JSON.stringify(page) };
       }
       joined = (joined || []).concat(page);
-      url = nextLink(response.headers.get('link'));
+      url = next;
     }
     return { stdout: JSON.stringify(joined) };
   };

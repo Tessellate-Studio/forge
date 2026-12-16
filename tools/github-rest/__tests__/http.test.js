@@ -124,6 +124,50 @@ describe('httpExec — gh api, answered in process', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('a connection dropped mid-body fails with its cause code, as transient', async () => {
+    const exec = httpExec({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => {
+          throw Object.assign(new TypeError('terminated'), {
+            cause: { code: 'UND_ERR_SOCKET' },
+          });
+        },
+      }),
+      getToken: tok,
+    });
+    const error = await exec('gh', ['api', 'repos/o/r/issues']).catch(e => e);
+    expect(error.message).toMatch(/UND_ERR_SOCKET.*repos\/o\/r\/issues/);
+    const { isTransient } = require('../../work-claim/lib/claim');
+    expect(isTransient(error)).toBe(true);
+  });
+
+  it('asks gh for github.com’s token, the only host it is sent to', async () => {
+    const { ghToken } = require('../lib/http');
+    const run = jest.fn((file, args, opts, cb) => cb(null, 'tok\n'));
+    expect(await ghToken({ env: {}, run })).toBe('tok');
+    expect(run.mock.calls[0][1]).toEqual([
+      'auth',
+      'token',
+      '--hostname',
+      'github.com',
+    ]);
+  });
+
+  it('behind a proxy, or for another host, there is no token: gh answers', async () => {
+    const { ghToken } = require('../lib/http');
+    const run = jest.fn();
+    expect(
+      await ghToken({ env: { GH_TOKEN: 'x', HTTPS_PROXY: 'http://p' }, run })
+    ).toBeNull();
+    expect(
+      await ghToken({ env: { GH_TOKEN: 'x', GH_HOST: 'ghe.example' }, run })
+    ).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('no token: leaves the call to gh', async () => {
     const exec = httpExec({ fetchImpl: jest.fn(), getToken: async () => null });
     await expect(exec('gh', ['api', 'repos/o/r/issues'])).rejects.toMatchObject(

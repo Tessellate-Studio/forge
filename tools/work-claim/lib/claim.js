@@ -385,7 +385,7 @@ function timedOut(args, ms, cause) {
  * outlive its deadline) and NOT a 4xx (asking again gets the same answer).
  */
 const TRANSIENT =
-  /HTTP 5\d\d|\b50[0234]\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|connection reset|unexpected EOF|\bEOF\b|TLS handshake|i\/o timeout|no such host|could not resolve|secondary rate limit/i;
+  /HTTP 5\d\d|\b50[0234]\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|other side closed|ENOTFOUND|socket hang up|connection reset|unexpected EOF|\bEOF\b|TLS handshake|i\/o timeout|no such host|could not resolve|secondary rate limit/i;
 
 function isTransient(error) {
   if (!error || error.killed || error.code === 'ENOENT') {
